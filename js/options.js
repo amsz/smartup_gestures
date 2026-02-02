@@ -144,10 +144,10 @@ var suo={
 						break;
 					case"donate_btn_close":
 					case"donate_btn_hide":
-						suo.donateBox.hideDonate(ele);
+						// suo.donateBox.hideDonate(ele);
 						break;
 					case"donate_name":
-						suo.donateBox.showDonate();
+						// suo.donateBox.showDonate();
 						break;
 					case"bgreset":
 						suo.bgReset(e);
@@ -241,15 +241,15 @@ var suo={
 				if(ele.classList.contains("box_tabtitle")&&!ele.classList.contains("box_tabtitleactive")){
 					suo.tabSwitch(e);
 				}
-				if(ele.classList.contains("donate_cctext")){
-					ele.select();
-				}
-				if(ele.classList.contains("donate_listli")){
-					suo.donateBox.switch(ele);
-				}
-				if(ele.classList.contains("donate_ccli")){
-					suo.donateBox.switchCcli(ele);
-				}
+				// if(ele.classList.contains("donate_cctext")){
+				// 	ele.select();
+				// }
+				// if(ele.classList.contains("donate_listli")){
+				// 	suo.donateBox.switch(ele);
+				// }
+				// if(ele.classList.contains("donate_ccli")){
+				// 	suo.donateBox.switchCcli(ele);
+				// }
 				if(ele.classList.contains("menuplus_save")){
 					suo.saveConf2();
 				}
@@ -296,9 +296,9 @@ var suo={
 				if(ele.classList.contains("rate")||(ele.tagName.toLowerCase()!="html"&&ele.parentNode.classList.contains("rate"))){
 					chrome.tabs.create({url:suo.cons.webstoreURL})
 				}
-				if(ele.classList.contains("donate")||(ele.tagName.toLowerCase()!="html"&&ele.parentNode.classList.contains("donate"))){
-					suo.donateBox.showDonate();
-				}
+				// if(ele.classList.contains("donate")||(ele.tagName.toLowerCase()!="html"&&ele.parentNode.classList.contains("donate"))){
+					// suo.donateBox.showDonate();
+				// }
 				if(ele.className&&e.target.classList.contains("menuli")){
 					suo.clickMenuLI(e);
 					suo.cons.menuPin?null:suo.menuBarRemove();
@@ -3140,7 +3140,7 @@ var suo={
 
 		//init ads
 		if(!config.about||!config.about.donatedev||config.about.donatedev.ad){
-			suo.donateBox.init();
+			// suo.donateBox.init();
 		}
 	},
 	initBoxBtn:function(dom,btn){
