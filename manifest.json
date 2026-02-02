@@ -52,6 +52,7 @@
 	"permissions": [
 		"tabs",
 		"<all_urls>",
+		"sessions",
 		"notifications",
 		"storage",
 		"contextMenus",
@@ -65,7 +66,6 @@
 		"bookmarks",
 		"history",
 		"management",
-		"sessions",
 		"pageCapture",
 		"topSites"
 	]
