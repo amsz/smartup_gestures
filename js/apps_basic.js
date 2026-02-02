@@ -1,4 +1,3 @@
-console.log("apps_basic")
 //check browser
 var browserType;
 if(navigator.userAgent.toLowerCase().indexOf("firefox")!=-1){

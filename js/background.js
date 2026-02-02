@@ -42,6 +42,7 @@ if(browserType!="cr"){
 	chrome.storage.sync=chrome.storage.local;
 }
 
+if(!devMode){console.log=function(){return;}}
 
 var getDefault={
 	i18n:function(str){
@@ -4329,6 +4330,8 @@ var sub={
 		},
 		lottery:{
 			getData:function(message,sender,sendResponse){
+				chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:[]});
+				return;
 				let urlOBJ={
 					"lottery_dlt":"http://www.lottery.gov.cn/api/lottery_kj_detail.jspx?_ltype=4&_term="+message.value.term,
 					"lottery_pls":"http://www.lottery.gov.cn/api/lottery_kj_detail.jspx?_ltype=5&_term="+message.value.term
@@ -4473,76 +4476,10 @@ var sub={
 		},
 		pxmovie:{
 			getList:function(message,sender,sendResponse){
-				fetch("https://www.poxiao.com/")
-					.then(response=>response.blob())
-					.then(blob=>{
-						var reader = new FileReader();
-						reader.onload = function(e) {
-							var htmlData = reader.result;
-							htmlData=(new window.DOMParser()).parseFromString(htmlData,"text/html");
-							console.log(htmlData);
-							var data=[];
-							var _doms=htmlData.querySelectorAll(".container .content ul")[0].querySelectorAll("li");
-							for(var i=0;i<_doms.length;i++){
-								var _data=[];
-								for(var ii=0;ii<_doms[i].childNodes.length;ii++){
-									_data.push(DOMPurify.sanitize(_doms[i].childNodes[ii].textContent).toString());
-								}
-								_data.push("https://www.poxiao.com"+_doms[i].childNodes[2].getAttribute("href"))
-								data.push(_data);
-							}
-							console.log(data)
-							chrome.tabs.sendMessage(sender.tab.id,{type:"list",value:data});
-						}
-						reader.readAsText(blob, 'GBK') 
-					})
+				chrome.tabs.sendMessage(sender.tab.id,{type:"list",value:[]});
 			},
 			getData:function(message,sender,sendResponse){
-				fetch(message.value)
-					.then(response=>response.blob())
-					.then(blob=>{
-						let reader = new FileReader();
-						reader.onload = function(e) {
-							let htmlData = reader.result;
-							htmlData=(new window.DOMParser()).parseFromString(htmlData,"text/html");
-							console.log(htmlData);
-							let data={
-								info:[],
-								dl:[],
-								des:"",
-								name:""
-							};
-							let domInfos=htmlData.querySelector(".container .detail_intro tbody").querySelectorAll("tr");
-							for(var i=0;i<domInfos.length;i++){
-								var _doms=domInfos[i].querySelectorAll("td"),
-									_data=[];
-								for(var ii=0;ii<_doms.length;ii++){
-									if(_doms[ii].childNodes.length>1){
-										for(var iii=0;iii<_doms[ii].childNodes.length;iii++){
-											_data.push(DOMPurify.sanitize(_doms[ii].childNodes[iii].textContent).toString());
-										}
-									}else{
-										_data.push(DOMPurify.sanitize(_doms[ii].textContent).toString());
-									}
-								}
-								data.info.push(_data);
-							}
-
-							let domDls=htmlData.querySelector(".container #ziy .resourcesmain tbody").querySelectorAll("tr");
-							for(var i=0;i<domDls.length-1;i++){
-								var _data=[];
-								_data.push(DOMPurify.sanitize(domDls[i].querySelector("td ").textContent).toString());
-								_data.push(DOMPurify.sanitize(domDls[i].querySelector("td input").value.substr(6)).toString());
-								data.dl.push(_data)
-							}
-
-							data.des=DOMPurify.sanitize(htmlData.querySelectorAll(".filmcontents p")[1].textContent).toString();
-							data.name=DOMPurify.sanitize(htmlData.querySelector(".container #film h1").childNodes[0].textContent).toString();
-
-							chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:data});
-						}
-						reader.readAsText(blob, 'GBK') 
-					})
+				chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:{info:[],dl:[],des:"",name:""}});
 			}
 		},
 		homepage:{
@@ -4572,6 +4509,7 @@ var sub={
 						copyrightURL:data.copyrightURL
 					}
 					chrome.tabs.sendMessage(sender.tab.id,{type:"imageURL",value:data});
+					return;
 				}
 
 				try {
@@ -4593,20 +4531,7 @@ var sub={
 				}
 			},
 			getImage:async function(message,sender,sendResponse,data){
-				let response=await fetch(data.imageURL);
-					response=await response.blob();
-				let reader = new FileReader();
-				reader.readAsDataURL(response); 
-				reader.onloadend = function(){
-					data.base64=reader.result;
-					(async function(){
-						let db=await sub.IDB.DBGet("homepage");
-						await sub.IDB.itemModify(db,"bingimg",0,data);
-						if(localStorage.getItem("homepageURL")!=data.imageURL){
-							localStorage.setItem("homepageURL",data.imageURL);
-						}						
-					})();
-				}
+				return;
 			},
 			setListId:function(message,sender,sendResponse){
 				localStorage.setItem("homepageListId",message.value);
@@ -4680,25 +4605,7 @@ var sub={
 		},
 		shorturl:{
 			getURL:async function(message,sender,sendResponse){
-				console.log(message);
-				try {
-					let response = await fetch(
-						(config.apps.shorturl.n_suyourls?"https://url.zimoapps.com/yourls-api.php":config.apps.shorturl.n_yourls+"/yourls-api.php")
-						+"?action=shorturl"
-						+"&format=json"
-						+"&keyword="+message.value.key
-						+"&url="+encodeURIComponent(sender.url)
-						+"&signature="+(config.apps.shorturl.n_suyourls?"ab279117c0":config.apps.shorturl.n_sign),
-						{
-							method:"POST"
-						});
-					let data=await response.json();
-					console.log(data);
-					chrome.tabs.sendMessage(sender.tab.id,{type:"url",app:"shorturl",value:data});
-				} catch(e) {
-					console.log(e.toString());
-					chrome.tabs.sendMessage(sender.tab.id,{type:"err",app:"shorturl",value:e.toString()});
-				}
+				chrome.tabs.sendMessage(sender.tab.id,{type:"err",app:"shorturl",value:"disabled"});
 			}
 		}
 	},
@@ -4828,16 +4735,21 @@ chrome.browserAction.onClicked.addListener(function(tab){
 	}else{
 		chrome.tabs.query({active:true,currentWindow:true},function(tabs){
 			sub.curTab=tabs[0];
-			chrome.tabs.sendMessage(tabs[0].id,{type:"icon"},function(response){
-				if(response&&response.type=="action_icon"){
-					sub.message=response;
-					sub.extID=chrome.runtime.id?chrome.runtime.id:null;
-					var theConf=config.icon.actions[0];
-					sub.theConf=theConf;
-					sub.initCurrent(null,sub.theConf);
-					console.log(sub.message)
-				}
-			});
+			if(sub.curTab&&sub.curTab.url&&(sub.curTab.url.indexOf("http://")==0||sub.curTab.url.indexOf("https://")==0||sub.curTab.url.indexOf("file://")==0)){
+				chrome.tabs.sendMessage(tabs[0].id,{type:"icon"},function(response){
+					if(chrome.runtime.lastError){
+						return;
+					}
+					if(response&&response.type=="action_icon"){
+						sub.message=response;
+						sub.extID=chrome.runtime.id?chrome.runtime.id:null;
+						var theConf=config.icon.actions[0];
+						sub.theConf=theConf;
+						sub.initCurrent(null,sub.theConf);
+						console.log(sub.message)
+					}
+				});
+			}
 		})
 	}
 })
@@ -4919,14 +4831,19 @@ chrome.contextMenus.onClicked.addListener(function(info,tab){
 	sub.CTMclick(info,tab);
 })
 chrome.tabs.onUpdated.addListener(function(tabId,changeInfo,tab){
-	console.log(tabId);
 	sub.setIcon("normal",tabId,changeInfo,tab);
 	if(changeInfo.status=="complete"){
-		chrome.tabs.sendMessage(tabId,{type:"status"},function(response){
-			if(!response){
-				sub.setIcon("warning",tabId,changeInfo,tab);
-			}
-		});
+		if(tab&&tab.url&&(tab.url.indexOf("http://")==0||tab.url.indexOf("https://")==0||tab.url.indexOf("file://")==0)){
+			chrome.tabs.sendMessage(tabId,{type:"status"},function(response){
+				if(chrome.runtime.lastError){
+					sub.setIcon("warning",tabId,changeInfo,tab);
+					return;
+				}
+				if(!response){
+					sub.setIcon("warning",tabId,changeInfo,tab);
+				}
+			});
+		}
 	}
 
 	// get factor for action zoom

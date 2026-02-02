@@ -3535,43 +3535,13 @@ var suo={
 	},
 	donateBox:{
 		init:function(){
-			chrome.runtime.sendMessage({type:"getDonateData"},function(response){
-				let localType=navigator.language,
-					_url="https://apis.zimoapps.com/su";
-					// _url="http://127.0.0.1:3000/su";
-				localType=localType.replace("-","_");
-				fetch(_url,{
-					method:"GET",
-					cache:"no-cache"
-				}).then(response=>response.json())
-				.then(response=>{
-					suo.cons.xhrDonate=response;
-					suo.donateBox.show();
-					let data={
-						donate:[],
-						ad:[]
-					}
-					if(response[0]&&response[0]["on"]&&response[0].donate[0][localType]){
-						data.donate.push(response[0].donate[0][localType]);
-					}else{
-						if(response[0].donate[0]["default"]){
-							data.donate.push(response[0].donate[0]["default"]);
-						}else{
-							data.donate.length=0;
-						}
-					}
-					if(response[1]&&response[1]["on"]&&response[1].ad[0][localType]){
-						data.ad.push(response[1].ad[0][localType]);
-					}else{
-						if(response[1].ad[0]["default"]){
-							data.ad.push(response[1].ad[0]["default"]);
-						}else{
-							data.ad.length=0;
-						}
-					}
-					suo.donateBox.dom(data);
-				})
-			})
+			suo.cons.xhrDonate=[];
+			suo.donateBox.show();
+			let data={
+				donate:[],
+				ad:[]
+			};
+			suo.donateBox.dom(data);
 		},
 		dom:function(items){
 			let domMain=document.querySelector("#donate_main"),

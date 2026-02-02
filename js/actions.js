@@ -10,30 +10,15 @@ let actions={
 		[//group nav
 			{name:"back"},
 			{name:"forward"},
-			{name:"scroll",selects:["n_scroll"/*,"n_effect"*/],checks:["n_effect"]},
 			{name:"reload",selects:["n_tab"],checks:["n_reload_clear"]},
-			{name:"stop",selects:["n_tab"]},
-			/*{name:"lastlevel"},*/
-			{name:"next",texts:["n_npkey_n"],selects:["n_optype","n_position"],checks:["n_pin"]},
-			{name:"previous",texts:["n_npkey_p"],selects:["n_optype","n_position"],checks:["n_pin"]},
-			{name:"pretab"},
-			{name:"upperlevel",selects:["n_optype","n_position"],checks:["n_pin"]},
-			{name:"increment",selects:["n_optype","n_position"],checks:["n_pin"]},
-			{name:"decrement",selects:["n_optype","n_position"],checks:["n_pin"]}
+			{name:"stop",selects:["n_tab"]}
 		],
 		[//group tab
 			{name:"close",selects:["n_tab","n_close_sel"],checks:["n_close_keep","n_closePin","n_closeConfirm"]},
 			{name:"newtab",selects:["n_optype","n_position"],checks:["n_pin"]},
 			{name:"reopen"},
 			{name:"open",texts:["n_url"],selects:["n_optype","n_position"],checks:["n_pin"]},
-			{name:"openclip",selects:["n_optype","n_position"],checks:["n_pin"]},
-			{name:"switchtab",selects:["n_tab_lrhl"]},
-			{name:"move",selects:["n_position_lrhl"]},
-			{name:"detach",selects:["n_tab"]},//movetowin
-			{name:"pin",selects:["n_tab"]},
-			{name:"duplicate",selects:["n_tab"],checks:["n_duplicatetype"]},
-			{name:"copytabele",selects:["n_tab_single","n_copytabele_content"]},
-			{name:"reopenincognito",selects:["n_optype"],checks:["n_reopenkeep"]}
+			{name:"switchtab",selects:["n_tab_lrhl"]}
 		],
 		[//group window
 			{name:"newwin",selects:["n_wintype"],checks:["n_winincog"]},
@@ -74,69 +59,23 @@ let actions={
 		],
 
 		[//group chrome
-			{name:"crpages",selects:["n_crpages","n_optype","n_position"],checks:["n_pin"]}
+			{name:"none"}
 		],
 		[//group smartup
-			{name:"closeapps"},
-			{name:"optionspage"},
-			{name:"reloadext"}
+			{name:"optionspage"}
 		],
 		[//group apps
-			{name:"rss"},
-			{name:"tablist"},
-			{name:"random"},
-			{name:"extmgm"},
-			{name:"recentbk"},
-			{name:"recentht"},
-			{name:"recentclosed"},
-			{name:"base64"},
-			{name:"qr"},
-			{name:"numc"},
-			{name:"speaker"},
-			{name:"jslist"},
-			{name:"savepdf"},
-			{name:"lottery"},
-			{name:"convertcase"},
-			{name:"autoreload"},
-			{name:"homepage"},
-			{name:"tbkjx"},
-			{name:"appslist"},
-			{name:"magnet"},
-			/*{name:"notepad"},
-			{name:"shorturl"}
-			{name:"gmail"},
-			{name:"ary"},
-			{name:"color"},
-			{name:"autoreload"},
-			{name:"password"}*/
+			{name:"none"}
 		],
 		[//group others
-			{name:"dldir"},
-			{name:"capture"},
-			{name:"bookmark",selects:["n_tab"],checks:["n_notif","n_closetab"]},
-			{name:"script",selects:["n_script"],checks:["n_jq"]},
 			{name:"source",selects:["n_optype","n_position"],checks:["n_pin"]},
-			{name:"zoom",selects:["n_zoom"],checks:["c_factor"]},
-			{name:"savepage",selects:["n_tab"],checks:["n_closetab","n_dlbar","n_notif"]},
-			{name:"mail",selects:["n_mail","n_tab"],texts:["n_mail_prefix","n_mail_domain"]},
-			{name:"print"},
-			{name:"extdisable"},
-			{name:"mute",selects:["n_mute"]},
-			{name:"magnet"}
+			{name:"print"}
 		],
 		[//ag_exp
-			{name:"recentclosed"},
-			{name:"synced"},
-			{name:"snap",selects:["n_snap"]},
-			{name:"savepdf"},
-			{name:"set_bk"},
-			{name:"set_search"},
-			{name:"readermode"}
+			{name:"none"}
 		],
 		[//deprecated
-			{name:"zoom_dep",selects:["n_zoom"]},
-			{name:"restart"},
-			{name:"exit"}
+			{name:"none"}
 		]
 	],
 	tdrg_group:["ag_none",/*"ag_search","ag_copy",*/"ag_others"],
@@ -148,8 +87,8 @@ let actions={
 			{name:"copytxt"},
 			{name:"txtsearch",selects:["n_txtengine","n_encoding","n_optype","n_position"],checks:["n_pin"]},
 			{name:"qr"},
-			{name:"tts",selects:["n_voicename","n_gender"],ranges:["n_rate","n_pitch","n_volume"]},
-			{name:"speaker"},
+			// {name:"tts",selects:["n_voicename","n_gender"],ranges:["n_rate","n_pitch","n_volume"]},
+			// {name:"speaker"},
 			{name:"magnet"}
 		]
 	],
@@ -436,6 +375,6 @@ chrome.tts?chrome.tts.getVoices(function(voice){
 (chrome.clipboard&&chrome.clipboard.setImageData)?null:actionRemove(["copyimg"]);
 
 //save pdf
-(!chrome.tabs.saveAsPDF)?actionRemove(["savepdf"]):null;
+// (!chrome.tabs.saveAsPDF)?actionRemove(["savepdf"]):null;
 
 (browserType!="fx")?actionRemove(["new_bk","new_search","readermode"]):null;

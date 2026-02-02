@@ -1,4 +1,3 @@
-console.log("lottery");
 sue.apps.lottery={
 	cons:{},
 	initUI:function(){
@@ -50,7 +49,6 @@ sue.apps.lottery={
 		}
 	},
 	data:function(message){
-		console.log(message);
 		let _box=sue.apps.lottery.dom.querySelector(".lottery_data");
 		_box.textContent="";
 		for(var i=0;i<message.value.length;i++){
@@ -68,7 +66,6 @@ sue.apps.lottery={
 		}
 	},
 	term:function(message){
-		console.log(message.value);
 		let _box=sue.apps.lottery.dom.querySelector(".lottery_term");
 		_box.textContent="";
 		for(var i=0;i<message.value.length;i++){
@@ -83,7 +80,6 @@ sue.apps.lottery={
 	}
 }
 chrome.runtime.onMessage.addListener(function(message,sender,sendResponse) {
-	console.log(message)
 	switch(message.type){
 		case"data":
 			sue.apps.lottery.data(message);

@@ -1,4 +1,3 @@
-console.log("tbkjx");
 sue.apps.tbkjx={
 	cons:{
 		platform:0

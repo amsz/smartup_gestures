@@ -11,7 +11,6 @@ var fn_np={
 	init:function(){
 		chrome.runtime.sendMessage({type:"getappconf",apptype:"next"},function(response){
 			//fn_np.keywds=response.keywds;
-			console.log(response)
 			fn_np.getURL(response.keywds);
 		})
 	},
@@ -25,7 +24,6 @@ var fn_np={
 				break;
 			}
 			if(keywds.contains(lnks[i].id)){
-				console.log(lnks[i].id)
 				theURL=lnks[i].href;
 				break;
 			}

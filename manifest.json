@@ -1,30 +1,36 @@
 {
-
-
 	"manifest_version": 2,
 	"minimum_chrome_version": "22",
 	"name": "__MSG_ext_name__",
-	"short_name":"smartUp",
-	"version": "7.1.1225.1160",
+	"short_name": "smartUpNext",
+	"version": "1.0.0",
 	"description": "__MSG_ext_des__",
 	"default_locale": "en",
-	"author":"zimo",
+	"author": "?",
 	"icons": {
 		"16": "icon.png",
 		"48": "icon.png",
 		"128": "icon.png"
 	},
 	"background": {
-		"scripts": ["js/purify.js","js/gbk.js","js/background.js"],
+		"scripts": [
+			"js/purify.js",
+			"js/gbk.js",
+			"js/background.js"
+		],
 		"persistent": true
 	},
 	"content_scripts": [
 		{
-			"js": ["js/event.js"],
-			"matches": ["<all_urls>"],
+			"js": [
+				"js/event.js"
+			],
+			"matches": [
+				"<all_urls>"
+			],
 			"run_at": "document_start",
-			"all_frames":true,
-			"match_about_blank":true
+			"all_frames": true,
+			"match_about_blank": true
 		}
 	],
 	"browser_action": {
@@ -43,6 +49,24 @@
 		"image/*",
 		"icon.png"
 	],
-	"permissions": ["tabs","<all_urls>","notifications","storage","contextMenus","unlimitedStorage","tts"],
-	"optional_permissions": ["downloads","downloads.shelf","clipboardRead","clipboardWrite","bookmarks","history","management","sessions","pageCapture","background","topSites"]
+	"permissions": [
+		"tabs",
+		"<all_urls>",
+		"notifications",
+		"storage",
+		"contextMenus",
+		"tts"
+	],
+	"optional_permissions": [
+		"downloads",
+		"downloads.shelf",
+		"clipboardRead",
+		"clipboardWrite",
+		"bookmarks",
+		"history",
+		"management",
+		"sessions",
+		"pageCapture",
+		"topSites"
+	]
 }
