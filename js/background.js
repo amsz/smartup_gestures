@@ -2641,14 +2641,7 @@ var sub={
 			sub.checkPermission(thepers,theorgs,theFunction);
 		},
 		appslist:function(){
-			var _appname="appslist";
-			sub.initAppconf(_appname);
-			var _obj={}
-			_obj.apps=["rss","tablist","random","extmgm","recentbk","recentht","recentclosed","synced","base64","qr","numc","speaker","jslist","lottery","convertcase","autoreload","homepage","magnet"/*,"notepad","shorturl"*/];
-			chrome.tabs.saveAsPDF?_obj.apps.push("savepdf"):null;
-			navigator.language=="zh-CN"?_obj.apps.push("tbkjx"):null;
-			sub.cons[_appname]=_obj;
-			sub.insertTest(_appname);
+			return;
 		},
 		base64:function(){
 			var _appname="base64";
@@ -3814,49 +3807,7 @@ var sub={
 				sub.action.apps_saveconf(message,sendResponse);
 				break;
 			case"apps_test":
-				let _fun=function(){
-					if(message.appjs){
-						chrome.tabs.executeScript({code:"sue.apps['"+message.apptype+"'].initUI();",runAt:"document_start"});
-						return;
-					}
-					if(message.apptype=="base64"){
-						chrome.tabs.executeScript({file:"js/base64.js",runAt:"document_start"},function(){})
-					}else if(message.apptype=="qr"||message.apptype=="magnet"||message.apptype=="shorturl"){
-						chrome.tabs.executeScript({file:"js/qrcode.js",runAt:"document_start"},function(){})
-					}else if(message.apptype=="tbkjx"){
-						chrome.tabs.executeScript({file:"js/purify.js",runAt:"document_start"},function(){});
-						chrome.tabs.executeScript({file:"js/qrcode.js",runAt:"document_start"},function(){});
-					}else if(message.apptype=="notepad"){
-						chrome.tabs.executeScript({file:"js/md5.js",runAt:"document_start"});
-					}
-
-					// insert sortable.js
-					let arraySort=["homepage","appslist","jslist","extmgm"];
-					if(arraySort.contains(message.apptype)){
-						chrome.tabs.executeScript({file:"js/sortable.js",runAt:"document_start"},function(){
-							chrome.tabs.insertCSS({file:"css/inject/"+message.apptype+".css",runAt:"document_start"},function(){});
-							chrome.tabs.executeScript({file:"js/inject/"+message.apptype+".js",runAt:"document_start"},function(){
-								//after insert js, run sue.apps.homepage.itemCTM() for miniapps-homepage
-								if(message.apptype=="homepage"&&message.ctm){
-									chrome.tabs.executeScript({code:"sue.apps['"+message.apptype+"'].itemCTM();",runAt:"document_start"});
-								}
-							});
-						});
-						return;
-					}
-
-					chrome.tabs.insertCSS({file:"css/inject/"+message.apptype+".css",runAt:"document_start"},function(){});
-					chrome.tabs.executeScript({file:"js/inject/"+message.apptype+".js",runAt:"document_start"},function(){
-
-					});
-				}		
-				if(!message.value){
-					chrome.tabs.insertCSS({file:"css/apps_basic.css",runAt:"document_start"},function(){})
-					chrome.tabs.executeScript({file:"js/apps_basic.js",runAt:"document_start"},function(){_fun();})
-				}else{
-					_fun();
-				}
-				sendResponse({value:true});
+				sendResponse({value:false});
 				break;
 			case"getappconf":
 				sendResponse(sub.cons[message.apptype]);
