@@ -70,9 +70,9 @@ var sue={
 			document.addEventListener("contextmenu",this.handleEvent,false);
 		}
 		if(config.general.fnswitch.fndrg||config.general.fnswitch.fnsdrg){
-			window.addEventListener("dragstart",this.handleEvent,false);
-			window.addEventListener("dragover",this.handleEvent,false);
-			window.addEventListener("dragend",this.handleEvent,false);
+			window.addEventListener("dragstart",this.handleEvent,true);
+			window.addEventListener("dragover",this.handleEvent,true);
+			window.addEventListener("dragend",this.handleEvent,true);
 		}
 		if(config.general.settings.esc){
 			window.addEventListener("keydown",this.handleEvent,false);
@@ -272,9 +272,6 @@ var sue={
 			case"dragover":
 				if(sue.drawing){
 					sue.lineDraw(e,sue.drawType[0]);
-					if(sue.drawType[0]=="drg"&&config[sue.drawType[0]].ui.tip.type=="follow"){
-						sue.uiPos(e);
-					}
 					if(config[sue.drawType[0]].settings.drgcursor){
 						e.dataTransfer.effectAllowed="move"
 						e.dataTransfer.dropEffect="move";
@@ -288,8 +285,13 @@ var sue={
 				}
 				break;
 			case"dragend":
+				if(sue.drawing&&!sue._dirArray&&(e.clientX||e.clientY)){
+					sue.lineDraw(e,sue.drawType[0]);
+				}
 				if(sue._dirArray&&sue.drawing){
 					sue.stopMges(e);
+				}else if(sue.drawing){
+					sue.clearUI();
 				}
 				sue.drawing=false;
 				sue._lastX=e.clientX;
@@ -503,8 +505,12 @@ var sue={
 	lineDrawReady:function(e,type){
 		console.log("lineDrawReady");
 		console.log(e.target)
-		//disable drag ,when draggable=true
-		if(config[type].settings.draggable&&e.target.getAttribute&&(e.target.getAttribute("draggable")=="true")){return;}
+		var rawTarget=e.target;
+		var targetEl=rawTarget&&rawTarget.nodeType===3?rawTarget.parentElement:rawTarget;
+		var linkEl=targetEl&&targetEl.closest?targetEl.closest("a[href]"):null;
+		var imgEl=targetEl&&targetEl.tagName==="IMG"?targetEl:(targetEl&&targetEl.closest?targetEl.closest("img[src]"):null);
+		//disable drag only for non-link/non-image custom draggable widgets
+		if(config[type].settings.draggable&&!linkEl&&!imgEl&&targetEl&&targetEl.getAttribute&&targetEl.getAttribute("draggable")=="true"){return;}
 		sue._lastX=e.clientX;
 		sue._lastY=e.clientY;
 		sue._startX=e.clientX;
@@ -522,35 +528,51 @@ var sue={
 			},config.general.settings.timeoutvalue)
 		}
 
+		var selTxt=window.getSelection().toString();
 		sue.selEle={};
 		if(type=="drg"||type=="sdrg"){
-			switch(e.target.nodeType){
-				case 3:
-					sue.drawType=[type,"t"+type];
-					break;
-				case 1:
-					if(e.target.src){
-						sue.drawType=[type,"i"+type];
-						sue.selEle.img=e.target.src;
-					}else if(e.target.href){
-						if(config[type].settings.drgimg&&e.target.firstElementChild&&e.target.firstElementChild.nodeType==1&&e.target.firstElementChild.src){
-							sue.drawType=[type,"i"+type];
-							sue.selEle.img=e.target.firstElementChild.src;
-						}else{
-							sue.drawType=[type,"l"+type];
+			if(rawTarget&&rawTarget.nodeType===3&&selTxt){
+				sue.drawType=[type,"t"+type];
+			}else if(imgEl&&imgEl.src){
+				sue.drawType=[type,"i"+type];
+				sue.selEle.img=imgEl.src;
+				if(linkEl){sue.selEle.lnk=linkEl.href;}
+			}else if(linkEl){
+				if(config[type].settings.drgimg&&linkEl.firstElementChild&&linkEl.firstElementChild.nodeType==1&&linkEl.firstElementChild.src){
+					sue.drawType=[type,"i"+type];
+					sue.selEle.img=linkEl.firstElementChild.src;
+					sue.selEle.lnk=linkEl.href;
+				}else{
+					sue.drawType=[type,"l"+type];
+					sue.selEle.lnk=linkEl.href;
+				}
+			}else{
+				var dtUrl="";
+				if(e.dataTransfer&&e.dataTransfer.getData){
+					try{
+						var uriList=e.dataTransfer.getData("text/uri-list")||"";
+						var lines=uriList.split(/\r?\n/);
+						for(var li=0;li<lines.length;li++){
+							var line=lines[li].trim();
+							if(line&&line.charAt(0)!=="#"){dtUrl=line;break;}
 						}
-					}else{
-						sue.drawType=[type,"t"+type];
-					}
-					break;
+						if(!dtUrl){dtUrl=(e.dataTransfer.getData("URL")||"").trim();}
+					}catch(err){}
+				}
+				if(dtUrl&&!selTxt){
+					sue.drawType=[type,"l"+type];
+					sue.selEle.lnk=dtUrl;
+				}else{
+					sue.drawType=[type,"t"+type];
+				}
 			}
 			//enable drag in text box
 			if(!config[type].settings.drgbox){
-				if(e.button==0&&e.target.tagName&&((e.target.tagName.toLowerCase()=="input"&&e.target.type=="text")||e.target.tagName.toLowerCase()=="textarea")){
+				if(e.button==0&&targetEl&&targetEl.tagName&&((targetEl.tagName.toLowerCase()=="input"&&targetEl.type=="text")||targetEl.tagName.toLowerCase()=="textarea")){
 					sue.drawing=false;
 				}
 			}else{
-				if(e.button==0&&e.target.tagName&&((e.target.tagName.toLowerCase()=="input"&&e.target.type=="text")||e.target.tagName.toLowerCase()=="textarea")){
+				if(e.button==0&&targetEl&&targetEl.tagName&&((targetEl.tagName.toLowerCase()=="input"&&targetEl.type=="text")||targetEl.tagName.toLowerCase()=="textarea")){
 					sue.cons.drginbox=true;
 				}
 			}
@@ -558,12 +580,11 @@ var sue={
 			sue.drawType=["mges","actions"];
 		}
 
-		//sue.selEle={};
-		sue.selEle.txt=window.getSelection().toString();
-		sue.selEle.lnk=e.href||e.target.href;
-		sue.selEle.img=sue.selEle.img?sue.selEle.img:e.target.src;
-		sue.selEle.str=e.target.innerText;
-		sue.startEle=e.target;
+		sue.selEle.txt=selTxt;
+		sue.selEle.lnk=sue.selEle.lnk||e.href||(linkEl?linkEl.href:(targetEl?targetEl.href:undefined));
+		sue.selEle.img=sue.selEle.img||(imgEl?imgEl.src:(targetEl?targetEl.src:undefined));
+		sue.selEle.str=(linkEl?(linkEl.innerText||linkEl.textContent):(targetEl?(targetEl.innerText||targetEl.textContent):""))||"";
+		sue.startEle=targetEl;
 
 		//txt to url for mges
 		if(type=="mges"&&config.mges.settings.txttourl&&sue.regURL(sue.selEle.txt)){
