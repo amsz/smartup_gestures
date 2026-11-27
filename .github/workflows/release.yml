@@ -1,0 +1,98 @@
+name: Build & Release Chrome Extension
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Validate manifest & JS syntax
+        id: validate
+        run: |
+          node - <<'EOF'
+          const fs = require("fs");
+          const path = require("path");
+          const assert = require("assert");
+          const { execFileSync } = require("child_process");
+
+          const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+          assert.strictEqual(manifest.manifest_version, 3, "manifest_version must be 3");
+          assert.ok(typeof manifest.version === "string" && manifest.version.length > 0, "manifest.version must be non-empty");
+
+          if (process.env.GITHUB_REF_TYPE === "tag") {
+            const expectedTag = "v" + manifest.version;
+            assert.strictEqual(
+              process.env.GITHUB_REF_NAME,
+              expectedTag,
+              `Tag (${process.env.GITHUB_REF_NAME}) must match manifest.json version (${expectedTag})`
+            );
+          }
+
+          function walkJs(dir) {
+            let files = [];
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                files = files.concat(walkJs(full));
+              } else if (entry.name.endsWith(".js")) {
+                files.push(full);
+              }
+            }
+            return files;
+          }
+
+          const jsFiles = ["sw.js", ...walkJs("js")];
+          for (const file of jsFiles) {
+            execFileSync(process.execPath, ["--check", file], { stdio: "inherit" });
+          }
+
+          if (process.env.GITHUB_OUTPUT) {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${manifest.version}\n`);
+          }
+          console.log(`Validated manifest v${manifest.version} and ${jsFiles.length} JS files`);
+          EOF
+
+      - name: Package Chrome extension zip
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+        run: |
+          mkdir -p dist
+          ZIP_PATH="dist/smartup-gestures-v${VERSION}.zip"
+          zip -r "$ZIP_PATH" manifest.json sw.js icon.png change.log _locales css html image js
+          unzip -l "$ZIP_PATH"
+
+      - name: Upload zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartup-gestures-v${{ steps.validate.outputs.version }}
+          path: dist/smartup-gestures-v*.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.validate.outputs.version }}
+        run: |
+          ZIP_PATH="dist/smartup-gestures-v${VERSION}.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP_PATH" --clobber
+          else
+            gh release create "$TAG" "$ZIP_PATH" --title "$TAG" --generate-notes
+          fi
