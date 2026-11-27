@@ -354,7 +354,7 @@ let actionRemove=function(actionName){
 	for(i=0;i<Object.keys(actions).length;i++){
 		for(ii=0;ii<actions[Object.keys(actions)[i]].length;ii++){
 			for(iii=0;actions[Object.keys(actions)[i]][ii].length&&iii<actions[Object.keys(actions)[i]][ii].length;iii++){
-				if(actionName.contains(actions[Object.keys(actions)[i]][ii][iii].name)){
+				if(actionName.includes(actions[Object.keys(actions)[i]][ii][iii].name)){
 					actions[Object.keys(actions)[i]][ii].splice(iii,1);
 				}				
 			}

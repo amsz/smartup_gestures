@@ -85,7 +85,7 @@ var sup={
 		return chrome.i18n.getMessage(str)||str;
 		if(browserType=="msg"){return chrome.i18n.getMessage(str);}
 		var i18n;
-		if(["n_mute","n_stop","n_reload","n_move","n_detach","n_switchtab","n_copytab","n_copytabele_target","n_bookmark","n_savepage","n_mail_target"].contains(str)){
+		if(["n_mute","n_stop","n_reload","n_move","n_detach","n_switchtab","n_copytab","n_copytabele_target","n_bookmark","n_savepage","n_mail_target"].includes(str)){
 			str="n_tab";
 		}
 

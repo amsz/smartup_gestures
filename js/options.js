@@ -1,11 +1,3 @@
-Array.prototype.contains=function (ele) {
-    for (var i=0;i<this.length;i++){
-        if (this[i]==ele){
-            return true;
-        }
-	}
-	return false;
-}
 var config,
 	defaultConf,
 	localConfig={},
@@ -141,13 +133,6 @@ var suo={
 						break;
 					case"dca_keycusbox":
 						suo.dcaKeycus(e);
-						break;
-					case"donate_btn_close":
-					case"donate_btn_hide":
-						// suo.donateBox.hideDonate(ele);
-						break;
-					case"donate_name":
-						// suo.donateBox.showDonate();
 						break;
 					case"bgreset":
 						suo.bgReset(e);
@@ -296,9 +281,6 @@ var suo={
 				if(ele.classList.contains("rate")||(ele.tagName.toLowerCase()!="html"&&ele.parentNode.classList.contains("rate"))){
 					chrome.tabs.create({url:suo.cons.webstoreURL})
 				}
-				// if(ele.classList.contains("donate")||(ele.tagName.toLowerCase()!="html"&&ele.parentNode.classList.contains("donate"))){
-					// suo.donateBox.showDonate();
-				// }
 				if(ele.className&&e.target.classList.contains("menuli")){
 					suo.clickMenuLI(e);
 					suo.cons.menuPin?null:suo.menuBarRemove();
@@ -634,7 +616,7 @@ var suo={
 		var _conf=config.general.exclusion[e.target.dataset.confele];
 		var _dom=e.target.parentNode.querySelector("input[type=text]");
 		if(_dom.value){
-			if(_conf.contains(_dom.value)){
+			if(_conf.includes(_dom.value)){
 				suo.showMsgBox(suo.getI18n("tip_exclusion_repeat"),"error",5)
 			}else{
 				_conf.push(_dom.value);
@@ -713,7 +695,7 @@ var suo={
 	},
 	getI18n:function(str){
 		// console.log(str)
-		if(["n_mute","n_stop","n_reload","n_move","n_detach","n_switchtab","n_copytab","n_copytabele_target","n_bookmark","n_savepage","n_mail_target"].contains(str)){
+		if(["n_mute","n_stop","n_reload","n_move","n_detach","n_switchtab","n_copytab","n_copytabele_target","n_bookmark","n_savepage","n_mail_target"].includes(str)){
 			str="n_tab";
 		}
 		return chrome.i18n.getMessage(str)||str;
@@ -732,7 +714,7 @@ var suo={
 		if(eele){
 			for (var i = 0;i<eele.setName.length; i++) {
 				if(eele.setName[i]=="for"){
-				//if(["for","checked"].contains(eele.setName[i])){
+				//if(["for","checked"].includes(eele.setName[i])){
 					dom.setAttribute(eele.setName[i],eele.setValue[i]);
 				}else if(eele.setName[i]=="checked"){
 					eele.setValue[i]?dom.setAttribute(eele.setName[i],"checked"):null;
@@ -1119,7 +1101,7 @@ var suo={
 		var valueOBJ={setName:["name","className"],setValue:[type,"box_select"]};
 		var domSelect=suo.domCreate2("select",valueOBJ);
 		var index=0;
-		if(["n_txtengine","n_imgengine","n_script"].contains(type)){
+		if(["n_txtengine","n_imgengine","n_script"].includes(type)){
 			var type=type.substr(2);
 			for(i=0;i<(type=="script"?config.general.script[type].length:config.general.engine[type].length);i++){
 				domSelect.appendChild(suo.domCreate2("option",{setName:["value"],setValue:[""+i]},null,null,null,type=="script"?config.general.script[type][i]["name"]:config.general.engine[type][i]["name"]));
@@ -1424,7 +1406,7 @@ var suo={
 				doms[i].id="chk_"+confArray[0]+"_"+confArray[1]+"_"+doms[i].dataset.confele.replace("|", "_");
 				doms[i].nextSibling.setAttribute("for",doms[i].id);
 				//drg/sdrg|settings
-				if(["txt","lnk","img"].contains(doms[i].dataset.confele)){
+				if(["txt","lnk","img"].includes(doms[i].dataset.confele)){
 					//console.log(confArray)
 					for(var ii=0;ii<3;ii++){
 						//break
@@ -1656,9 +1638,9 @@ var suo={
 				domOBJ_pers.appendChild(liOBJ);
 			}
 			//init change-background
-			document.querySelector("#change-background").checked=pers.permissions.contains("background");
-			if(pers.permissions.contains("browserSettings")){
-				document.querySelector("[data-confele=mouseup]").checked=pers.permissions.contains("browserSettings"); 
+			document.querySelector("#change-background").checked=pers.permissions.includes("background");
+			if(pers.permissions.includes("browserSettings")){
+				document.querySelector("[data-confele=mouseup]").checked=pers.permissions.includes("browserSettings"); 
 			}
 		}
 	},
@@ -1712,7 +1694,7 @@ var suo={
 				break;
 		}
 		//if("tsdrg lsdrg isdrg".indexOf(type)!=-1){
-		if(["tsdrg","lsdrg","isdrg"].contains(type)){
+		if(["tsdrg","lsdrg","isdrg"].includes(type)){
 			for(var i=0;i<confOBJ.length;i++){
 				var liOBJ=suo.domCreate2("li",eleOBJ,"","padding-right:0;",{setName:["confid","actiontype"],setValue:[i,actionType]});
 				var liName=suo.domCreate2("span",{setName:["className"],setValue:["item_name item_edit"]},null,"width:160px;",{setName:["confid","actiontype"],setValue:[i,actionType]},(confOBJ[i].mydes&&confOBJ[i].mydes.type&&confOBJ[i].mydes.value)?confOBJ[i].mydes.value:suo.getI18n(confOBJ[i].name));
@@ -1988,7 +1970,7 @@ var suo={
 			//var newOBJ;//={name:"none",direct:editDirect};
 			//	!editDirect?newOBJ={name:"none"}:newOBJ={name:"none",direct:editDirect};
 			var newOBJ={};
-			if(["txtengine","imgengine","script"].contains(actionType)){
+			if(["txtengine","imgengine","script"].includes(actionType)){
 				newOBJ={name:"none",content:""}
 			}else{
 				!editDirect?newOBJ={name:"none"}:newOBJ={name:"none",direct:editDirect};
@@ -2077,7 +2059,7 @@ var suo={
 		}
 		var btnArray=["",suo.getI18n("btn_cancel"),suo.getI18n("btn_save")];
 		var btnArrayDel=[suo.getI18n("btn_del"),suo.getI18n("btn_cancel"),suo.getI18n("btn_save")];
-		if(type=="edit"&&(["mges","tdrg","ldrg","idrg","pop","ctm","txtengine","imgengine","script","touch"].contains(actiontype))){btnArray=btnArrayDel}
+		if(type=="edit"&&(["mges","tdrg","ldrg","idrg","pop","ctm","txtengine","imgengine","script","touch"].includes(actiontype))){btnArray=btnArrayDel}
 		var titleOBJ={
 			newaction:suo.getI18n("title_newaction"),
 			newengine:suo.getI18n("title_newengine"),
@@ -2099,7 +2081,7 @@ var suo={
 			//var newOBJ;//={name:"none",direct:editDirect};
 			//	!editDirect?newOBJ={name:"none"}:newOBJ={name:"none",direct:editDirect};
 			var newOBJ={};
-			if(["txtengine","imgengine","script"].contains(actionType)){
+			if(["txtengine","imgengine","script"].includes(actionType)){
 				newOBJ={name:"none",content:""}
 			}else{
 				!editDirect?newOBJ={name:"none"}:newOBJ={name:"none",direct:editDirect};
@@ -2117,7 +2099,7 @@ var suo={
 		console.log(direct)
 		var actionArray=["mgesactions","tsdrgactions","lsdrgactions","isdrgactions","tdrgactions","ldrgactions","idrgactions","mges","tsdrg","lsdrg","isdrg","tdrg","ldrg","idrg","touch"]
 
-		if(["txtengine","imgengine","script"].contains(actionType)){
+		if(["txtengine","imgengine","script"].includes(actionType)){
 			console.log("engines")
 			//name
 			domContent.appendChild(suo.domCreate2("label",{setName:["className"],setValue:["box-label"]},null,null,null,suo.getI18n("con_name")));
@@ -2133,8 +2115,8 @@ var suo={
 			}else{
 				domDes.querySelector("ul").appendChild(suo.domCreate2("li","",null,null,null,"content: use %s to instead of keywords/image url. you may find some search engines from: chrome://settings/searchEngines."));
 			}
-		//}else if(["mges","tsdrg","lsdrg","isdrg","tdrg","ldrg","idrg"].contains(actionType)){
-		}else if(actionArray.contains(actionType)){
+		//}else if(["mges","tsdrg","lsdrg","isdrg","tdrg","ldrg","idrg"].includes(actionType)){
+		}else if(actionArray.includes(actionType)){
 			var actionBox=suo.domCreate2("div",{setName:["className"],setValue:["actionbox"]});
 			var actionType=actionType;
 			var actionName=confOBJ.name;
@@ -2160,7 +2142,7 @@ var suo={
 			domContent.appendChild(_rightbox);
 			domContent.appendChild(suo.domCreate2("div","","","clear:both;"));
 			//\\
-		}else if([/*"tsdrg",*/"lsdrg","isdrg"].contains(actionType)){
+		}else if([/*"tsdrg",*/"lsdrg","isdrg"].includes(actionType)){
 			var actionBox=suo.domCreate2("div",{setName:["className"],setValue:["actionbox"]});
 			var actionType=actionType;
 			var actionName=confOBJ.name;
@@ -2250,7 +2232,7 @@ var suo={
 		dom.appendChild(_brTextarea);
 		dom.appendChild(_check);
 		dom.appendChild(_label);
-		if(["tsdrg","lsdrg","isdrg"].contains(type)){
+		if(["tsdrg","lsdrg","isdrg"].includes(type)){
 			_check.style.display="none";
 			_label.style.display="none";
 		}
@@ -2262,7 +2244,7 @@ var suo={
 		var OBJ=suo.domCreate2("div",{setName:["className"],setValue:["box_direct"]},"","",{setName:["direct"],setValue:[direct]});
 		//edit icon
 		var actionArray=["mgesactions","tdrgactions","ldrgactions","idrgactions","mges","touch","tdrg","idrg","ldrg"]
-		if(actionArray.contains(actiontype)){
+		if(actionArray.includes(actiontype)){
 			var editOBJ=suo.domCreate2("img",{setName:["className","title","src"],setValue:["box_diredit",suo.getI18n("tip_editdir"),"../image/edit.svg"]});
 			OBJ.appendChild(editOBJ);			
 		}
@@ -2271,7 +2253,7 @@ var suo={
 			var myDeg={L:"0deg",l:"45deg",U:"90deg",u:"135deg",R:"180deg",r:"225deg",D:"270deg",d:"315deg"};
 			for(var i=0;i<direct.length;i++){
 				var dirimg=suo.domCreate2("img",{setName:["className","src"],setValue:["boxdirectimg","../image/direct.png"]},"","/*background-color:#000;*/-webkit-transform:rotate(+"+myDeg[direct[i]]+")");
-				if(["l","u","r","d"].contains(direct)){
+				if(["l","u","r","d"].includes(direct)){
 					var dirbox=suo.domCreate2("div",{setName:["className"],setValue:["dirbox"]});
 					dirbox.appendChild(dirimg);
 					OBJ.appendChild(dirbox);
@@ -2354,7 +2336,7 @@ var suo={
 
 							for(var j=0;j<actions[actionType][i][ii][arrayConfType[act]].length;j++){
 								if(conf[arrayConfType[act]]){
-									if(!_arrayConf.contains(actions[actionType][i][ii][arrayConfType[act]][j])){
+									if(!_arrayConf.includes(actions[actionType][i][ii][arrayConfType[act]][j])){
 										conf[arrayConfType[act]].push({type:actions[actionType][i][ii][arrayConfType[act]][j]});
 									}
 								}else{
@@ -2364,7 +2346,7 @@ var suo={
 							}
 
 							for(var j=0;conf[arrayConfType[act]]&&j<conf[arrayConfType[act]].length;j++){
-								if(!_arrayModel.contains(conf[arrayConfType[act]][j].type)){
+								if(!_arrayModel.includes(conf[arrayConfType[act]][j].type)){
 									conf[arrayConfType[act]].splice(j,1);
 								}
 							}
@@ -2467,7 +2449,7 @@ var suo={
 
 							for(var j=0;j<actions[actionType][i][ii][arrayConfType[act]].length;j++){
 								if(conf[arrayConfType[act]]){
-									if(!_arrayConf.contains(actions[actionType][i][ii][arrayConfType[act]][j])){
+									if(!_arrayConf.includes(actions[actionType][i][ii][arrayConfType[act]][j])){
 										conf[arrayConfType[act]].push({type:actions[actionType][i][ii][arrayConfType[act]][j]});
 									}
 								}else{
@@ -2478,7 +2460,7 @@ var suo={
 
 							console.log(_arrayModel)
 							for(var j=0;conf[arrayConfType[act]]&&j<conf[arrayConfType[act]].length;j++){
-								if(!_arrayModel.contains(conf[arrayConfType[act]][j].type)){
+								if(!_arrayModel.includes(conf[arrayConfType[act]][j].type)){
 									conf[arrayConfType[act]].splice(j,1);
 								}
 							}
@@ -2614,7 +2596,7 @@ var suo={
 			confOBJ.name=_name;
 			confOBJ.content=_content;
 			//if new script , add to jslist's enabled array.
-			if(config.apps&&config.apps.jslist&&config.apps.jslist.enabled&&!config.apps.jslist.enabled.contains(confid.toString())){
+			if(config.apps&&config.apps.jslist&&config.apps.jslist.enabled&&!config.apps.jslist.enabled.includes(confid.toString())){
 				config.apps.jslist.enabled.push(confid.toString());
 			}
 		}else{
@@ -2798,7 +2780,7 @@ var suo={
 			suo.boxClose2(e);
 			return
 		}
-		if(!["tdrg","idrg","ldrg","mges","tsdrg","lsdrg","isdrg"].contains(confArray[1])){
+		if(!["tdrg","idrg","ldrg","mges","tsdrg","lsdrg","isdrg"].includes(confArray[1])){
 			suo.initListItem(confArray[2])
 		}else{
 			suo.initListItem(confArray[1])
@@ -2833,7 +2815,7 @@ var suo={
 		var closeArray=theEle.dataset.close?theEle.dataset.close.split("|"):[];
 		domBoxBG?domBoxBG.style.cssText+="transition:all .4s ease-in-out;opacity:0;":null;
 		theEle.style.cssText+="transition:all .4s ease-in-out;top:0;opacity:0;";
-		if(closeArray.contains("dellast")&&type=="cancel"){
+		if(closeArray.includes("dellast")&&type=="cancel"){
 			var confArray=theEle.dataset.confobj.split("|");
 			var confOBJ=config;
 			for(var i=0;i<confArray.length;i++){
@@ -2841,7 +2823,7 @@ var suo={
 			}
 			confOBJ.length=confOBJ.length-1;
 		}
-		if(closeArray.contains("resetdirect")){
+		if(closeArray.includes("resetdirect")){
 			editDirect="";
 		}
 		window.setTimeout(function(){
@@ -3152,10 +3134,6 @@ var suo={
 			}
 		}):null
 
-		//init ads
-		if(!config.about||!config.about.donatedev||config.about.donatedev.ad){
-			// suo.donateBox.init();
-		}
 	},
 	initBoxBtn:function(dom,btn){
 		var dombtn=dom.querySelectorAll(".box_submit input[type=button]");
@@ -3370,7 +3348,7 @@ var suo={
 		}
 		var confid=confOBJ.length;
 
-		if(["engine","script"].contains(confArray[1])){
+		if(["engine","script"].includes(confArray[1])){
 			suo.itemEdit(confobj,confid,"add",null,confArray[2]);
 			return;
 		}
@@ -3546,160 +3524,6 @@ var suo={
 			themediv.rel="stylesheet";
 		document.body.appendChild(themediv);
 		document.body.style.cssText+="background:#d0d9ff !important;"
-	},
-	donateBox:{
-		init:function(){
-			suo.cons.xhrDonate=[];
-			suo.donateBox.show();
-			let data={
-				donate:[],
-				ad:[]
-			};
-			suo.donateBox.dom(data);
-		},
-		dom:function(items){
-			let domMain=document.querySelector("#donate_main"),
-				domList=document.querySelector("#donate_list"),
-				domContent=document.querySelector("#donate_content");
-			domList.textContent="";
-			domContent.textContent="";
-			let initDom=function(itemOBJ,id){
-				console.log(itemOBJ);
-				var _list=suo.domCreate2("li",{setName:["className","title"],setValue:["donate_listli",itemOBJ.name]},null,null,{setName:["id"],setValue:[id]},itemOBJ.name);
-				domList.appendChild(_list);
-				var _content=suo.domCreate2("div",{setName:["className"],setValue:["donate_contentlist"]},null,null,{setName:["id"],setValue:[id]});
-				switch(itemOBJ.type){
-					case"cryptocurrency":
-						console.log("cryptocurrency")
-						var _ccul=suo.domCreate2("ul",{setName:["className"],setValue:["donate_ccul"]});
-						// _ccul.appendChild(suo.domCreate2("span",null,null,null,null,"Network Type:"))
-						for(var i=0;i<itemOBJ.data.length;i++){
-							_ccul.appendChild(suo.domCreate2("li",{setName:["className"],setValue:["donate_ccli"]},null,null,{setName:["id"],setValue:[i]},itemOBJ.data[i].name));
-						}
-
-
-						var _ccdiv=suo.domCreate2("div",{setName:["className"],setValue:["donate_ccdiv"]});
-						for(var i=0;i<itemOBJ.data.length;i++){
-							var _cccontent=suo.domCreate2("div",{setName:["className"],setValue:["donate_cccontent"]},null,null,{setName:["id"],setValue:[i]});
-
-							_cccontent.appendChild(suo.domCreate2("textarea",{setName:["className","readOnly"],setValue:["donate_cctext",true]},null,null,{setName:["id"],setValue:[i]},itemOBJ.data[i].address));
-							var _ccqr=suo.domCreate2("div");
-							new QRCode(_ccqr,itemOBJ.data[i].address);
-							_cccontent.appendChild(_ccqr);
-
-							_ccdiv.appendChild(_cccontent);
-						}
-						
-						_content.appendChild(_ccul);
-						_content.appendChild(_ccdiv);
-						break;
-					case"text":
-						var _text=document.createElement("span");
-							_text.textContent=itemOBJ.text;
-						_content.appendChild(_text);	
-						break;
-					case"img":
-						var _img=document.createElement("img");
-							_img.src=itemOBJ.url;
-						_content.appendChild(_img);	
-						break;
-					case"link":
-						var _link=document.createElement("a");
-							_link.href=itemOBJ.url;
-							_link.target="_blank";
-							_link.textContent=itemOBJ.text;
-						_content.appendChild(_link);
-						break;
-					case"linkimg":
-						var _a=suo.domCreate2("a",{setName:["href","target"],setValue:[itemOBJ.url,"_blank"]});
-						var _img=suo.domCreate2("img",{setName:["src"],setValue:[itemOBJ.img]});
-						_a.appendChild(_img);
-						_content.appendChild(_a);
-						break;
-					case"qrcode":
-						console.log("qr")
-						var _qrcode=document.createElement("div");
-						new QRCode(_qrcode,itemOBJ.code);
-						_content.appendChild(_qrcode);
-						break;
-				}
-				domContent.appendChild(_content);
-				// return _list;
-			}
-			for(var i=0;items.donate&&items.donate[0]&&items.donate[0].length>0&&i<items.donate[0].length;i++){
-				initDom(items.donate[0][i],i);
-			}
-			let _flag=i;
-			for(var i=0;items.ad&&items.ad[0]&&items.ad[0].length>0&&i<items.ad[0].length;i++){
-				initDom(items.ad[0][i],_flag+i);
-			}
-			suo.donateBox.switch(document.querySelectorAll("#donate_list li")[0]);
-
-			//if cryptocurrency show the first one
-			if(items&&items.donate&&items.donate[0][0].type=="cryptocurrency"){
-				console.log("cc")
-				suo.donateBox.switchCcli(document.querySelector("#donate_content li.donate_ccli[data-id='0']"))
-			}
-		},
-		switchCcli:function(dom){
-			console.log(dom)
-			let lists=document.querySelectorAll("#donate_main .donate_ccli"),
-				contents=document.querySelectorAll("#donate_main .donate_cccontent");
-
-			console.log(contents)
-			for(var i=0;i<lists.length;i++){
-				if(lists[i].classList.contains("donate_listcurrent")){
-					lists[i].classList.remove("donate_listcurrent");
-				}
-			}
-			dom.classList.add("donate_listcurrent");
-			for(var i=0;i<contents.length;i++){
-				if(contents[i].classList.contains("donate_contentcurrent")){
-					contents[i].classList.remove("donate_contentcurrent");
-				}
-			}
-			console.log(dom.dataset.id)
-			document.querySelector(".donate_ccdiv .donate_cccontent[data-id='"+dom.dataset.id+"']").classList.add("donate_contentcurrent");
-		},
-		switch:function(dom){
-			let lists=document.querySelectorAll("#donate_main #donate_list li"),
-				contents=document.querySelectorAll("#donate_main #donate_content .donate_contentlist");
-
-			console.log(contents)
-			for(var i=0;i<lists.length;i++){
-				if(lists[i].classList.contains("donate_listcurrent")){
-					lists[i].classList.remove("donate_listcurrent");
-				}
-			}
-			dom.classList.add("donate_listcurrent");
-			for(var i=0;i<contents.length;i++){
-				if(contents[i].classList.contains("donate_contentcurrent")){
-					contents[i].classList.remove("donate_contentcurrent");
-				}
-			}
-			console.log(dom.dataset.id)
-			document.querySelector(".donate_contentlist[data-id='"+dom.dataset.id+"']").classList.add("donate_contentcurrent");
-		},
-		show:function(){
-			document.querySelector("#menu_donate").style.cssText+="display:block;";
-		},
-		showDonate:function(){
-			document.querySelector("#donate_box").style.cssText+="display:block;";
-			document.querySelector("#donate_loading").style.cssText+="display:none;";
-			// domMain.style.cssText+="display:block;";
-			document.querySelector("#donate_main").style.cssText+="display:block;";
-			document.querySelector("#donate_btn_close").style.cssText+="display:block;";
-			// document.querySelector("#donate_btn_hide").style.cssText+="display:block;";
-		},
-		hideDonate:function(ele){
-			console.log(ele);
-			document.querySelector("#donate_btn_close").style.cssText+="display:none;";
-			// document.querySelector("#donate_btn_hide").style.cssText+="display:none;";
-			document.querySelector("#donate_main").style.cssText+="display:none;";
-			if(ele.id=="donate_btn_close"){
-				document.querySelector("#donate_box").style.cssText+="display:none;";
-			}
-		}
 	}
 }
 chrome.runtime.sendMessage({type:"opt_getconf"},function(response){

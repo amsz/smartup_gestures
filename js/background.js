@@ -1,26 +1,3 @@
-Array.prototype.contains=function (ele) {
-    for (var i=0;i<this.length;i++){
-        if (this[i]==ele){
-            return true;
-        }
-	}
-	return false;
-}
-Array.prototype.containsAll=function(ele){
-	var arraylen=ele.length;
-	if(this.length<arraylen){return false;}
-	for(var i=0;i<arraylen;i++){
-		if(!this.contains(ele[i])){
-			return false;
-			break;
-		}else{
-			if(i==arraylen-1){
-				return true;
-			}
-		}
-	}
-}
-
 var devMode=false;
 var	config,
 	defaultConf,
@@ -29,18 +6,7 @@ var	config,
 	timerSaveConf;
 let localConfig;
 
-//check browser
-if(navigator.userAgent.toLowerCase().indexOf("firefox")!=-1){
-	browserType="fx";
-}else if(navigator.userAgent.toLowerCase().indexOf("edge")!=-1){
-	browserType="msg";
-}else{
-	browserType="cr";
-}
-if(browserType!="cr"){
-	chrome=browser;
-	chrome.storage.sync=chrome.storage.local;
-}
+browserType="cr";
 
 if(!devMode){console.log=function(){return;}}
 
@@ -49,7 +15,7 @@ var configReady=false;
 var configReadyPromise=null;
 var creatingOffscreen=null;
 var initCTMQueue=Promise.resolve();
-var autoreloadTimers={};
+var offscreenIdleTimer=null;
 
 function getMeta(key){
 	return Object.prototype.hasOwnProperty.call(swMeta,key)?swMeta[key]:null;
@@ -120,8 +86,8 @@ async function ensureOffscreenDocument(){
 	}
 	creatingOffscreen=chrome.offscreen.createDocument({
 		url:"html/offscreen.html",
-		reasons:["CLIPBOARD","DOM_PARSER"],
-		justification:"Clipboard operations and XML/HTML parsing for smartUp actions"
+		reasons:["CLIPBOARD"],
+		justification:"Clipboard operations for smartUp actions"
 	});
 	try{
 		await creatingOffscreen;
@@ -129,8 +95,18 @@ async function ensureOffscreenDocument(){
 		creatingOffscreen=null;
 	}
 }
+function scheduleOffscreenClose(){
+	if(offscreenIdleTimer){clearTimeout(offscreenIdleTimer);}
+	offscreenIdleTimer=setTimeout(function(){
+		offscreenIdleTimer=null;
+		if(chrome.offscreen&&chrome.offscreen.closeDocument){
+			Promise.resolve(chrome.offscreen.closeDocument()).catch(function(){});
+		}
+	},30000);
+}
 async function sendToOffscreen(payload){
 	await ensureOffscreenDocument();
+	scheduleOffscreenClose();
 	var msg=Object.assign({},payload,{target:"offscreen"});
 	return new Promise(function(resolve,reject){
 		chrome.runtime.sendMessage(msg,function(resp){
@@ -174,11 +150,10 @@ function ensureReady(){
 				});
 			};
 			if(chrome.storage&&chrome.storage.session){
-				chrome.storage.session.get(["_su_pretab","_su_autoreload","_su_permissions","_su_scroll","_su_zoom","_su_next"],function(sess){
+				chrome.storage.session.get(["_su_pretab","_su_permissions","_su_scroll","_su_zoom","_su_next"],function(sess){
 					void chrome.runtime.lastError;
 					if(sess){
 						if(Array.isArray(sess._su_pretab)){sub.cons.pretab=sess._su_pretab;}
-						if(sess._su_autoreload&&typeof sess._su_autoreload==="object"){sub.cons.autoreload=sess._su_autoreload;}
 						if(sess._su_permissions&&typeof sess._su_permissions==="object"){sub.cons.permissions=sess._su_permissions;}
 						if(sess._su_scroll&&typeof sess._su_scroll==="object"){sub.cons.scroll=sess._su_scroll;}
 						if(sess._su_zoom!==undefined){sub.cons.zoom=sess._su_zoom;}
@@ -982,7 +957,10 @@ var getDefault={
 		return config
 	}
 }
-defaultConf=getDefault.value();
+function getDefaultConf(){
+	if(!defaultConf){defaultConf=getDefault.value();}
+	return defaultConf;
+}
 let loadLocalConfig=function(){
 	chrome.storage.local.get(function(items){
 		localConfig=items.local;
@@ -1016,7 +994,7 @@ let loadConfig=function(noInit,type,callback){
 	if(type=="sync"){
 		chrome.storage.sync.get(function(items){
 			if(!items.general){
-				config=getDefault.value();
+				config=getDefaultConf();
 				chrome.storage.sync.set(config,function(){});
 			}else{
 				config=items;
@@ -1032,7 +1010,7 @@ let loadConfig=function(noInit,type,callback){
 			}else{
 				if(!items.config){
 					let _obj={};
-					config=getDefault.value();
+					config=getDefaultConf();
 					_obj.config=config;
 					chrome.storage.local.set(_obj,function(){
 						console.log("set defaultConfig to local")
@@ -1044,32 +1022,6 @@ let loadConfig=function(noInit,type,callback){
 			needInit();
 			//sub.init();
 		});
-	}
-}
-
-var appConfmodel={
-	rss:{feed:["https://www.cnet.com/rss/news/"],n_optype:"s_back",n_position:"s_default",n_pin:false,n_closebox:false},
-	tablist:{n_closebox:true},
-	recentbk:{n_optype:"s_back",n_position:"s_default",n_pin:false,n_num:10,n_closebox:false},
-	recentht:{n_optype:"s_back",n_position:"s_default",n_pin:false,n_num:10,n_closebox:false},
-	speaker:{n_rate:1,n_pitch:1,n_volume:1,n_gender:"s_female",n_voicename:"native"},
-	appslist:{n_closebox:true},
-	recentclosed:{n_num:10,n_closebox:true},
-	synced:{n_closebox:true},
-	jslist:{n_closebox:true},
-	homepage:{n_optype:"s_new",n_position:"s_default",n_pin:false,n_closebox:true,n_homepage_icon:true,n_homepage_bg:true,n_homepage_resize:true,n_homepage_last:true,type:"topsites",sitegroup:[chrome.i18n.getMessage("homepage_groupdefault")],sites:[[{title:"smartUp Gestures",url:"https://smartup.zimoapps.com/"}]],site:[{title:"Google",url:"https://www.google.com"}]},
-	tbkjx:{n_num:50,n_optype:"s_new",n_position:"s_default",n_pin:false},
-	extmgm:{n_uninstallconfirm:true,n_enableallconfirm:true,n_disableallconfirm:true,always:[]/*,group:[chrome.i18n.getMessage("extmgm_gplast"),chrome.i18n.getMessage("extmgm_gpalways")],exts:[]*/},
-	notepad:{
-		n_notepad_delconfirm:true,
-		n_notepad_switchsave:true,
-		n_notepad_last:true
-	},
-	shorturl:{
-		n_qr:true,
-		n_suyourls:true,
-		n_yourls:"",
-		n_sign:""
 	}
 }
 
@@ -1087,18 +1039,7 @@ var sub={
 		os:"win"
 	},
 	extID:chrome.runtime.id,
-	checkMouseup:function(){
-		if(chrome.browserSettings&&chrome.browserSettings.contextMenuShowEvent){
-			browser.browserSettings.contextMenuShowEvent.set({value:"mouseup"});
-			config.general.linux.cancelmenu=false;
-			sub.saveConf();
-		}else if(browserType=="fx"&&(getMeta("flag_mouseup")==null)&&(sub.cons.os=="linux"||sub.cons.os=="mac")){
-			sub.checkPermission(["browserSettings"],null,null,sub.getI18n("perdes_browsersettings"));
-			setMeta("flag_mouseup","true");
-		}
-	},
 	init:function(){
-		sub.upgrade.up();
 		sub.initpers();
 		sub.initIcon();
 		sub.initEvent();
@@ -1137,7 +1078,7 @@ var sub={
 				chrome.contextMenus.removeAll(function(){
 					void chrome.runtime.lastError;
 					if(!config.general.fnswitch.fnctm){resolve();return;}
-					sub.ctm={actions:[],fn:[],menuDisable:"su_ctm_disable",menuOpt:"su_ctm_opt",menuHomepage:"su_ctm_homepage"};
+					sub.ctm={actions:[],fn:[],menuDisable:"su_ctm_disable",menuOpt:"su_ctm_opt"};
 					var ctmCb=function(){void chrome.runtime.lastError;};
 					for(var i=0;i<config.ctm.actions.length;i++){
 						var actId="su_ctm_act_"+i;
@@ -1152,10 +1093,6 @@ var sub={
 							chrome.contextMenus.create({id:fnMenuId,contexts:["all"],title:sub.getI18n(fnArray[i]),type:"checkbox",checked:config.general.fnswitch["fn"+fnArray[i]],enabled:(fnArray[i]=="ctm"?false:true)}, ctmCb);
 							sub.ctm.fn.push({id:i,fnName:"fn"+fnArray[i],menuId:fnMenuId});
 						}				
-					}
-					if(config.ctm.settings.homepage){
-						chrome.contextMenus.create({id:"su_ctm_sep_2",contexts:["all"],type:"separator"}, ctmCb);
-						chrome.contextMenus.create({id:"su_ctm_homepage",contexts:["all"],title:sub.getI18n("homepage_ctm")}, ctmCb);
 					}
 					if(config.ctm.settings.disable||config.ctm.settings.opt){
 						chrome.contextMenus.create({id:"su_ctm_sep_3",contexts:["all"],type:"separator"}, ctmCb);
@@ -1216,39 +1153,6 @@ var sub={
 		}
 		if(menuId==="su_ctm_opt"){
 			sub.action.optionspage();
-		}
-		if(menuId==="su_ctm_homepage"){
-			chrome.tabs.query({highlighted:true,currentWindow:true},function(tabs){
-				var theFunction=function(){
-					var _appname="homepage";
-					sub.initAppconf(_appname);
-					chrome.topSites.get(function(sites){
-						let _obj={};
-							_obj.sites=sites;
-							_obj.listId=getMeta("homepageListId");
-							_obj.ctm=tab;
-						sub.cons[_appname]=_obj;
-						var t=tabs[0];
-						if(t&&sub.isInjectable(t.url)){
-							execScript(t.id,{
-								func:function(appname){
-									chrome.runtime.sendMessage({
-										type:"apps_test",
-										apptype:appname,
-										value:typeof sue!=="undefined"&&sue.apps?sue.apps.enable:undefined,
-										ctm:true,
-										appjs:typeof appType!=="undefined"?appType[appname]:undefined
-									},function(response){console.log(response);});
-								},
-								args:[_appname]
-							});
-						}
-					});
-				}
-				var thepers=["topSites"];
-				var theorgs;
-				sub.checkPermission(thepers,theorgs,theFunction);
-			})
 		}
 	},
 	getConfValue:function(type,value){
@@ -1435,49 +1339,6 @@ var sub={
 			};
 		chrome.notifications.create("",notif,function(){});
 	},
-	initAppconf:function(appname){
-		if(!config.apps){config.apps={}}
-		if(config.apps[appname]){
-			for(var i in appConfmodel[appname]){
-				console.log(i)
-				if(config.apps[appname][i]===undefined){
-					config.apps[appname][i]=appConfmodel[appname][i];
-				}
-			}
-		}else{
-			config.apps[appname]=appConfmodel[appname];
-		}
-		// if(!config.apps[appname]){
-		// 	config.apps[appname]=appConfmodel[appname];
-		// 	chrome.storage.sync.set(JSON.parse(JSON.stringify(config)),function(){});
-		// }else{
-		// 	for(var i in appConfmodel[appname]){
-		// 		if(config.apps[appname][i]===undefined){
-		// 			config.apps[appname][i]=appConfmodel[appname][i];
-		// 		}
-		// 	}
-		// }
-	},
-	insertTest:function(appname){
-		//console.log("appname")
-		//chrome.tabs.sendMessage(curTab.id,{type:"apptype",apptype:appname},function(response){});
-		chrome.tabs.query({active:true,currentWindow:true},function(tabs){
-			var t=tabs[0];
-			if(t&&sub.isInjectable(t.url)){
-				execScript(t.id,{
-					func:function(name){
-						chrome.runtime.sendMessage({
-							type:"apps_test",
-							apptype:name,
-							value:typeof sue!=="undefined"&&sue.apps?sue.apps.enable:undefined,
-							appjs:typeof appType!=="undefined"?appType[name]:undefined
-						},function(response){console.log(response);});
-					},
-					args:[appname]
-				});
-			}
-		});
-	},
 	checkPermission:function(thepers,theorgs,theFunction,msg){
 		console.log(thepers+"/"+theorgs+"/"+theFunction+"/"+msg)
 		if(!chrome.permissions){
@@ -1618,7 +1479,7 @@ var sub={
 				sub.cons.next.keywds=(sub.getConfValue("texts","n_npkey_n")||sub.getConfValue("texts","n_npkey_p")).split(",");
 				saveSessionState("_su_next",sub.cons.next);
 				if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
-					execScript(sub.curTab.id,{files:["js/namespace.js","js/inject/np.js"],allFrames:true});
+					execScript(sub.curTab.id,{files:["js/inject/np.js"],allFrames:true});
 				}
 			}
 		},
@@ -1632,7 +1493,7 @@ var sub={
 				ids.push(sub.curWin.tabs[i].id);
 			}
 			for(var i=1;i<sub.cons.pretab.length;i++){
-				if(sub.cons.pretab[i].tabId!=curTabId&&ids.contains(sub.cons.pretab[i].tabId)){
+				if(sub.cons.pretab[i].tabId!=curTabId&&ids.includes(sub.cons.pretab[i].tabId)){
 					console.log(sub.cons.pretab[i].tabId)
 					chrome.tabs.update(sub.cons.pretab[i].tabId,{active:true},function(){
 						if(chrome.runtime.lastError){
@@ -1960,7 +1821,7 @@ var sub={
 			}else{
 				chrome.windows.getCurrent({populate:true},function(window){
 					for(var i=0;i<window.tabs.length/*&&ids.contains(window.tabs[i].id)*/;i++){
-						if(!ids.contains(window.tabs[i].id)){continue;}
+						if(!ids.includes(window.tabs[i].id)){continue;}
 						_pin=window.tabs[i].pinned?false:true;
 						chrome.tabs.update(window.tabs[i].id,{pinned:_pin},function(){
 							if(chrome.runtime.lastError){
@@ -2018,7 +1879,7 @@ var sub={
 		newwin:function(){//chk
 			var theType=sub.getConfValue("selects","n_wintype").substr(2),
 				theIncog=sub.getConfValue("checks","n_winincog");
-			chrome.windows.create({type:theType,incognito:theIncog,url:(browserType=="fx"?undefined:"chrome://newtab")});
+			chrome.windows.create({type:theType,incognito:theIncog,url:"chrome://newtab"});
 		},
 		closewin:function(){
 			var theWin=sub.getConfValue("selects","n_win");
@@ -2667,7 +2528,7 @@ var sub={
 				}else{
 					chrome.windows.getCurrent({populate:true},function(window){
 						for(var i=0;i<window.tabs.length/*&&ids.contains(window.tabs[i].id)*/;i++){
-							if(!ids.contains(window.tabs[i].id)){continue;}
+							if(!ids.includes(window.tabs[i].id)){continue;}
 							_mute=window.tabs[i].mutedInfo.muted?false:true;
 							chrome.tabs.update(window.tabs[i].id,{muted:_mute},function(){
 								if(chrome.runtime.lastError){
@@ -2766,285 +2627,11 @@ var sub={
 			}
 		},
 
-		//mini apps
-		shorturl:function(){
-			var _appname="shorturl";
-			sub.initAppconf(_appname);
-			sub.insertTest(_appname);
-		},
-		notepad:function(){
-			var _appname="notepad";
-			sub.initAppconf(_appname);
-			sub.insertTest(_appname);
-		},
-		magnet:function(){
-			console.log(sub.message.selEle);
-			var _appname="magnet";
-			sub.initAppconf(_appname);
-			var _obj={};
-			_obj.seltxt=sub.message.selEle?sub.message.selEle.txt:"";
-			_obj.drawtype=sub.message.drawType;
-			sub.cons[_appname]=_obj;
-			sub.insertTest(_appname);
-		},
-		tbkjx:function(){
-			var _appname="tbkjx";
-			sub.initAppconf(_appname);
-			sub.insertTest(_appname);
-		},
-		homepage:function(){
-			var theFunction=function(){
-				var _appname="homepage";
-				sub.initAppconf(_appname);
-				chrome.topSites.get(function(sites){
-					let _obj={};
-						_obj.sites=sites;
-						_obj.listId=getMeta("homepageListId");
-					sub.cons[_appname]=_obj;
-					sub.insertTest(_appname);
-				});
-			}
-			var thepers=["topSites"];
-			var theorgs;
-			sub.checkPermission(thepers,theorgs,theFunction);		
-		},
-		autoreload:function(){
-			var _appname="autoreload";
-			sub.insertTest(_appname);
-		},
-		convertcase:function(){
-			var _appname="convertcase";
-			sub.insertTest(_appname);
-		},
-		pxmovie:function(){
-			var _appname="pxmovie";
-			sub.insertTest(_appname);
-		},
-		lottery:function(){
-			var _appname="lottery";
-			sub.insertTest(_appname);
-		},
-		speaker:function(){
-			var theFunction=function(){
-				var _appname="speaker";
-				sub.initAppconf(_appname);
-				var _obj={}
-				chrome.tts.getVoices(function(voice){
-					var _voicename=[];
-					for(var i=0;i<voice.length;i++){
-						if(voice[i].voiceName=="native"){
-							_voicename.splice(0,0,voice[i].voiceName);
-						}else{
-							_voicename.push(voice[i].voiceName)
-						}
-					}
-					_obj.voicename=_voicename;
-					_obj.seltxt=sub.message.selEle?sub.message.selEle.txt:"";
-					sub.cons[_appname]=_obj;
-					sub.insertTest(_appname);
-				})
-			}
-			theFunction();
-			return;
-			var thepers=["tts"];
-			var theorgs;
-			sub.checkPermission(thepers,theorgs,theFunction);
-		},
-		jslist:function(call_appslist){
-			var _appname="jslist";
-			sub.initAppconf(_appname);
-			var _obj={};
-			// var jsnames=[];
-			// for(var i=0;i<config.general.script.script.length;i++){
-			// 	jsnames.push(config.general.script.script[i].name);
-			// }
-			// _obj.js=jsnames;
-			_obj.js=config.general.script.script;
-			sub.cons[_appname]=_obj;
-			sub.insertTest(_appname);
-		},
-		tablist:function(call_appslist){
-			var _appname="tablist";
-			sub.initAppconf(_appname);
-			var _obj={}
-			chrome.tabs.query({currentWindow:true},function(tabs){
-				_obj.list=tabs;
-				_obj.curtab=sub.curTab;
-				sub.cons[_appname]=_obj;
-				sub.insertTest(_appname);
-			})
-		},
-		recentbk:function(call_appslist){
-			var theFunction=function(){
-				var _appname="recentbk";
-				sub.initAppconf(_appname);
-				var _obj={}
-				chrome.bookmarks.getRecent(parseInt(config.apps[_appname].n_num),function(bkArray){
-					_obj.bk=bkArray;
-					sub.cons[_appname]=_obj;
-					sub.insertTest(_appname);	
-				})
-			}
-			var thepers=["bookmarks"];
-			var theorgs;
-			sub.checkPermission(thepers,theorgs,theFunction);
-		},
-		recentht:function(call_appslist){
-			var theFunction=function(){
-				var _appname="recentht";
-				sub.initAppconf(_appname);
-				var _obj={}
-				chrome.history.search({text:"",maxResults:parseInt(config.apps[_appname].n_num)},function(items){
-					_obj.ht=items;
-					sub.cons[_appname]=_obj;
-					sub.insertTest(_appname);
-				})
-			}
-			var thepers=["history"];
-			var theorgs;
-			sub.checkPermission(thepers,theorgs,theFunction);
-		},
-		recentclosed:function(call_appslist){
-			var theFunction=function(){
-				var _appname="recentclosed";
-				sub.initAppconf(_appname);
-				var _obj={}
-				chrome.sessions.getRecentlyClosed({maxResults:parseInt(config.apps[_appname].n_num)},function(items){
-					_obj.tabs=items;
-					sub.cons[_appname]=_obj;
-					sub.insertTest(_appname);
-				})
-			}
-			var thepers=["sessions"];
-			var theorgs;
-			sub.checkPermission(thepers,theorgs,theFunction);
-		},
-		synced:function(){
-			var theFunction=function(){
-				var _appname="synced";
-				sub.initAppconf(_appname);
-				var _obj={};
-					_obj.sync=[];
-				chrome.sessions.getDevices(function(items){
-					_obj.sync=items;
-					sub.cons[_appname]=_obj;
-					sub.insertTest(_appname);
-				})
-			}
-			var thepers=["sessions"];
-			var theorgs;
-			sub.checkPermission(thepers,theorgs,theFunction);
-		},
-		appslist:function(){
-			return;
-		},
-		base64:function(){
-			var _appname="base64";
-			sub.initAppconf(_appname);
-			//var _obj={};
-			//_obj.tabs=items;
-			//sub.cons[_appname]=_obj;
-			sub.insertTest(_appname);
-		},
-		qr:function(){
-			console.log(sub.message.selEle)
-			var _appname="qr";
-			sub.initAppconf(_appname);
-			var _obj={};
-			_obj.seltxt=sub.message.selEle?sub.message.selEle.txt:"";
-			_obj.sellnk=sub.message.selEle?sub.message.selEle.lnk:"";
-			_obj.drawtype=sub.message.drawType;
-			sub.cons[_appname]=_obj;
-			sub.insertTest(_appname);
-		},
-		savepdf:function(){
-			// chrome.tabs.saveAsPDF({});
-			// return
-			let _appname="savepdf";
-			sub.insertTest(_appname);
-		},
-		numc:function(){
-			var _appname="numc";
-			sub.initAppconf(_appname);
-			sub.insertTest(_appname);
-		},
-		random:function(){
-			var _appname="random";
-			sub.insertTest(_appname);
-		},
-		rss:function(){
-			var _appname="rss";
-			sub.initAppconf(_appname);
-			var _obj={}
-			sub.insertTest(_appname);
-		},
-		extmgm:function(){
-			var theFunction=function(){
-				var _appname="extmgm";
-				sub.initAppconf(_appname);
-				var _obj={};
-					_obj.ext_enabled=[];
-					_obj.ext_disabled=[];
-					_obj.extLast=[];
-					_obj.extID=sub.extID;
-
-				if(!config.apps.extmgm.exts){
-					let _newExts=[
-						{
-							gpname:chrome.i18n.getMessage("extmgm_defaultgroup"),
-							id:[]
-						}
-					];
-					chrome.management.getAll(function(exts){
-						for(var i=0;i<exts.length;i++){
-							if(exts[i].enabled){
-								_newExts[0].id.push(exts[i].id);
-							}
-						}
-						config.apps.extmgm.exts=_newExts;
-						sub.insertTest(_appname);					
-					})
-				}else{
-					sub.insertTest(_appname);
-				}
-
-				chrome.management.getAll(function(exts){
-					let getBase64=async function(url){
-						if(!url){return "";}
-						try{
-							var resp=await fetch(url);
-							var blob=await resp.blob();
-							return await blobToDataUrl(blob);
-						}catch(e){
-							return "";
-						}
-					};
-					for(var i=0;i<exts.length;i++){
-						exts[i].iconBase64="";
-						(function(idx){
-							var iconUrl=exts[idx].icons&&exts[idx].icons.length?exts[idx].icons[exts[idx].icons.length-1].url:"";
-							getBase64(iconUrl).then(function(data){
-								exts[idx].iconBase64=data;
-							});
-						})(i);
-						if(exts[i].enabled){
-							if(exts[i].id!=sub.extID){
-								_obj.extLast.push(exts[i].id);
-							}
-						}
-					}
-					_obj.exts=exts;
-					sub.cons[_appname]=_obj;
-				})
-			}
-			var thepers=["management"];
-			var theorgs;
-			sub.checkPermission(thepers,theorgs,theFunction);
-		},
 		dllink:function(){
 			let theFunction=function(){
 				var _url=sub.message.selEle.lnk,
-					_dialog=sub.getConfValue("checks","n_dialog");
+					_dialog=sub.getConfValue("checks","n_dialog"),
+					_notif=sub.getConfValue("checks","n_notif");
 				chrome.downloads.download({url:_url,saveAs:_dialog},function(id){
 					if(!id){
 						_notif?sub.showNotif("basic",sub.getI18n("notif_title"),sub.getI18n("notif_dlok")):null;
@@ -3057,16 +2644,8 @@ var sub={
 			let theorgs;
 			sub.checkPermission(thepers,theorgs,theFunction);
 		},
-		apps_saveconf:function(message,sendResponse){
-			//console.log(message)
-			config.apps[message.apptype]=message.config;
-			sub.saveConf();
-			// (!config.general.settings.appnotif)?null:sub.showNotif("basic",sub.getI18n("notif_title_appsave"),sub.getI18n("notif_con_appsave"));
-			sendResponse({type:message.apptype,value:sub.getI18n("notif_con_appsave")})
-		}
 	},
 	open:function(url,target,position,pin,flag){
-		chrome.windows.getAll(function(windows){console.log(windows.length)})
 		console.log("url:"+url+"\ntarget:"+target+"\nindex:"+position+"\npin:"+pin+"\nflag:"+flag);
 		var fixURL=function(url){
 			//if()
@@ -3090,7 +2669,7 @@ var sub={
 		}else{
 			url=fixURL(url)
 		}
-		if(!url){url=browserType=="fx"?undefined:"chrome://newtab"}
+		if(!url){url="chrome://newtab"}
 		//if(!url){/*return;*/}else{url=fixURL(url)}
 		var theTarget=target,
 			theURL=url,
@@ -3104,16 +2683,14 @@ var sub={
 			chrome.tabs.create({url:theURL,index:sub.curTab.index});
 			return;
 		}else if(theTarget=="s_win"){
-			//fix fx unsupport focused
-			var _obj=browserType=="fx"?{url:theURL}:{url:theURL,focused:true};
+			var _obj={url:theURL,focused:true};
 			chrome.windows.create(_obj,function(window){
 				console.log(thePin)
 				chrome.tabs.update(window.tabs[0].id,{pinned:thePin});
 			})
 			return
 		}else if(theTarget=="s_winback"){
-			//fix fx unsupport focused
-			var _obj=browserType=="fx"?{url:theURL}:{url:theURL,focused:true};
+			var _obj={url:theURL,focused:true};
 			chrome.windows.create(_obj,function(window){
 				chrome.tabs.update(window.tabs[0].id,{pinned:thePin});
 			})
@@ -3215,836 +2792,6 @@ var sub={
 	reset:function(){
 
 	},
-	setBackup:function(ver){
-		console.log(ver);
-		var dbname="backup";
-		var request = indexedDB.open(dbname, 1);
-		request.onupgradeneeded = function(e){
-		    db = e.target.result;
-		    db.createObjectStore("config",{keyPath:"id"})
-		};
-		request.onsuccess=function(e){
-		    db=e.target.result;
-		    var dbobj=db.transaction(["config"], "readwrite").objectStore("config");
-		    var dbadd=dbobj.put({config:config,id:config.version});
-		    dbadd.onsuccess=function(e){
-		    	sub.upgrade["_"+ver](ver!=defaultConf.version?true:false);	
-		    }
-		}
-	},
-	getBackup:function(id,saveas){
-		var dbname="backup";
-		var request = indexedDB.open(dbname, 1);
-		request.onsuccess=function(e){
-		    db=e.target.result;
-		    var dbobj=db.transaction(["config"], "readwrite").objectStore("config");
-		    var dbget=dbobj.get(id);
-            dbget.onsuccess=function(e){
-            	if(e.target.result){
-            		_conf=e.target.result.config;
-					console.log(_conf);
-					if(saveas){
-						saveAs();
-					}
-            	}
-            }
-		}
-	},
-	upgrade:{
-		up:function(){
-			console.log("upgrade_up")
-			if(!(config.version<defaultConf.version)){return;}
-			if(config.version<1.1){
-				sub.upgrade.f1to1_1();
-			}
-			else if(config.version<1.3){
-				sub.upgrade.f1_1to1_3();
-			}
-			else if(config.version<1.4){
-				sub.upgrade.f1_3to1_4();
-			}
-			else if(config.version<1.5){
-				sub.upgrade.f1_4to1_5();
-			}
-			else if(config.version<1.6){
-				sub.upgrade.f1_5to1_6();
-			}
-			else if(config.version<2){
-				sub.upgrade.f1_6to2_0();
-			}
-			else if(config.version<2.2){
-				sub.upgrade.f2_0to2_2();
-			}
-			else if(config.version<2.3){
-				sub.upgrade.f2_2to2_3();
-			}
-			else if(config.version<2.4){
-				sub.upgrade.f2_3to2_4();
-			}
-			else if(config.version<2.41){
-				sub.upgrade.f2_4to2_41();
-			}
-			else if(config.version<2.5){
-				sub.upgrade.f2_41to2_5();
-			}
-			else if(config.version<2.6){
-				sub.upgrade.f2_5to2_6();
-			}
-			else if(config.version<2.7){
-				sub.upgrade.f2_6to2_7();
-			}
-			else if(config.version<2.8){
-				sub.upgrade.f2_7to2_8();
-			}
-			else if(config.version<2.9){
-				console.log("29")
-				sub.upgrade.f2_8to2_9();
-			}
-
-			else if(config.version<30){
-				console.log("30")
-				sub.upgrade.f29tof30();
-			}
-			else if(config.version<31){
-				sub.setBackup("31");
-			}
-			else if(config.version<32){
-				sub.setBackup("32");
-			}
-			else if(config.version<33){
-				sub.setBackup("33");
-			}
-			else if(config.version<34){
-				sub.setBackup("34");
-			}
-			else if(config.version<35){
-				sub.setBackup("35");
-			}
-			else if(config.version<36){
-				sub.setBackup("36");
-			}
-			else if(config.version<37){
-				sub.setBackup("37");
-			}
-			else if(config.version<38){
-				sub.setBackup("38");
-			}
-			else if(config.version<39){
-				sub.setBackup("39");
-			}
-			else if(config.version<40){
-				sub.setBackup("40");
-			}
-			else if(config.version<41){
-				sub.setBackup("41");
-			}
-			else if(config.version<42){
-				sub.setBackup("42");
-			}
-			else if(config.version<43){
-				sub.setBackup("43");
-			}
-			else if(config.version<44){
-				sub.setBackup("44");
-			}
-			else if(config.version<45){
-				sub.setBackup("45")
-			}
-			else if(config.version<46){
-				sub.setBackup("46");
-			}
-		},
-		_46:function(){
-			config.version=46;
-			sub.saveConf(true);
-		},
-		_45:function(){
-			config.touch={};
-			config.touch=defaultConf.touch;
-			config.version=45;
-			sub.saveConf(true);
-		},
-		_44:function(){
-			let _type=["mges","wges","rges","pop","icon","ctm"],i=0,ii=0;
-			for(i=0;i<_type.length;i++){
-				for(ii=0;ii<config[_type[i]].actions.length;ii++){
-					if(config[_type[i]].actions[ii].name=="close"){
-						if(!config[_type[i]].actions[ii].checks){
-							config[_type[i]].actions[ii].checks=[];
-						}
-						config[_type[i]].actions[ii].checks.push({type:"n_closePin",value:false});
-						config[_type[i]].actions[ii].checks.push({type:"n_closeConfirm",value:false})
-					}
-				}
-			}
-			config.version=44;
-			sub.saveConf(true);	
-		},
-		_43:function(){
-			config.general.settings.timeoutvalue=config.general.settings.timeoutvalue*1000;
-			let _array=["allaction","direct","line","note","tip"];
-			let _type=["mges","drg"];
-			for(var i=0;i<_type.length;i++){
-				for(var ii=0;ii<_array.length;ii++){
-					if(config[_type[i]].ui[_array[ii]]&&config[_type[i]].ui[_array[ii]].opacity){
-						config[_type[i]].ui[_array[ii]].opacity=config[_type[i]].ui[_array[ii]].opacity*100;
-					}
-				}
-			}
-
-			config.version=43;
-			sub.saveConf(true);
-		},
-		_42:function(){
-			if(config.drg.settings.draggable===undefined){
-				config.drg.settings.draggable=true;
-			}
-			if(config.sdrg.settings.draggable===undefined){
-				config.sdrg.settings.draggable=true;
-			}
-			config.version=42;
-			sub.saveConf(true);
-		},
-		_41:function(){
-			config.version=41;
-			sub.saveConf(true);
-		},
-		_40:function(){
-			var _obj=[config.mges.actions,config.pop.actions,config.icon.actions,config.ctm.actions];
-			for(var j=0;j<_obj.length;j++){
-				for(var i=0;i<_obj[j].length;i++){
-					if(_obj[j][i].name=="openclip"){
-						_obj[j][i].selects.push({type:"n_position",value:"s_default"})
-					}
-					if(_obj[j][i].name=="duplicate"){
-						_obj[j][i].selects=[{type:"n_tab",value:"s_current"}]
-					}
-					if(_obj[j][i].tip){
-						delete _obj[j][i].tip;
-					}
-				}			
-			}
-			if(config.wges.settings){delete config.wges.settings}
-			if(config.rges.settings){delete config.rges.settings}
-			config.version=40;
-			sub.saveConf(true);
-		},
-		_39:function(){
-			config.drg.settings.drgtobox=true;
-			config.sdrg.settings.drgtobox=true;
-			config.version=39;
-			sub.saveConf(true);
-		},
-		_38:function(){
-			if(config.mges.settings.model!=2){
-				config.mges.settings.model=4;
-			}
-			if(!config.apps){
-				config.apps={appslist:{n_closebox:true}};
-			}
-
-			config.version=38;
-			sub.saveConf(true);
-		},
-		_37:function(){
-			config.mges.actions=config.mges.mges;
-			delete config.mges.mges;
-
-			config.pop=defaultConf.pop;
-			config.icon=defaultConf.icon;
-			config.ctm=defaultConf.ctm;
-			delete config.general.settings.icon;
-
-			config.version=37;
-			sub.saveConf(true);
-		},
-		_36:function(){
-			if(config.apps){
-				if(config.apps.rss){
-					config.apps.rss.n_pin=(config.apps.rss.n_pin=="s_unpin")?false:true;
-				}
-				if(config.apps.recentht){
-					config.apps.recentht.n_pin=(config.apps.recentht.n_pin=="s_unpin")?false:true;
-				}
-				if(config.apps.recentbk){
-					config.apps.recentbk.n_pin=(config.apps.recentbk.n_pin=="s_unpin")?false:true;
-				}				
-			}
-
-			config.version=36;
-			sub.saveConf(true);
-		},
-		_35:function(){
-			config.rges=defaultConf.rges;
-			config.wges=defaultConf.wges;
-
-			config.version=35;
-			sub.saveConf(true);
-		},
-		_34:function(){
-			config.general.sync.autosync=true;
-			setMeta("first","true");
-			chrome.storage.local.get(function(items){
-				if(items&items.apps){
-					items.local={};
-					items.local.apps=items.apps;
-					delete items.apps;
-				}
-			})
-
-			for(var i=0;i<config.mges.mges.length;i++){
-				if(config.mges.mges[i].name=="newtab"){
-					for(var ii=0;ii<config.mges.mges[i].selects.length;ii++){
-						if(config.mges.mges[i].selects[ii].type=="n_optype"){
-							config.mges.mges[i].selects[ii].value="s_new";
-						}
-					}
-				}
-			}
-
-			config.version=34;
-			sub.saveConf(true);
-		},
-		_33:function(){
-			config.general.sync.autosync=true;
-			setMeta("first","true");
-			chrome.storage.local.get(function(items){
-				if(items&items.apps){
-					items.local={};
-					items.local.apps=items.apps;
-					delete items.apps;
-				}
-			})
-
-			config.version=33;
-			sub.saveConf(true);
-		},
-		_32:function(){
-			console.log("32");
-			var acname0=["mges","drg","sdrg"],
-				acname1=["mges","tdrg","ldrg","idrg","tsdrg","lsdrg","isdrg"];
-			// var _fn=function(types){
-			// 	for(var j=0;j<_obj.selects.length;j++){
-			// 		if(types.contains(_obj.selects[j].type)){
-			// 			_obj.checks.push({type:_obj.selects[j].type,value:(_obj.selects[j].value=="s_yes"?true:false)});
-			// 		}
-			// 	}
-			// }
-			for(var i=0;i<acname0.length;i++){
-				for(var ii=0;ii<acname1.length;ii++){
-					for(var iii=0;config[acname0[i]][acname1[ii]]&&iii<config[acname0[i]][acname1[ii]].length;iii++){
-						var _obj=config[acname0[i]][acname1[ii]][iii];
-						!_obj.checks?_obj.checks=[]:null;
-						!_obj.selects?_obj.selects=[]:null;
-						if(_obj.name=="saveimg"||_obj.name=="saveimgas"){
-							for(var j=0;_obj.selects&&j<_obj.selects.length;j++){
-								if(["n_notif","n_dlbar"].contains(_obj.selects[j].type)){
-									_obj.checks.push({type:_obj.selects[j].type,value:(_obj.selects[j].value=="s_yes"?true:false)});
-									_obj.selects.splice(j,1);
-								}
-							}
-						}else if(_obj.name=="bookmarklnk"){
-							for(var j=0;_obj.selects&&j<_obj.selects.length;j++){
-								if(["n_notif"].contains(_obj.selects[j].type)){
-									_obj.checks.push({type:_obj.selects[j].type,value:(_obj.selects[j].value=="s_yes"?true:false)});
-									_obj.selects.splice(j,1);
-									
-								}
-							}
-						}else if(_obj.name=="savepage"){
-							_obj.checks=[];
-							_obj.checks.push({type:"n_closetab",value:false});
-							_obj.checks.push({type:"n_notif",value:false});
-							_obj.checks.push({type:"n_dlbar",value:true});
-						}else if(_obj.name=="bookmark"){
-							_obj.checks=[];
-							_obj.checks.push({type:"n_notif",value:false});
-							_obj.checks.push({type:"n_closetab",value:false});
-						}else if(_obj.name=="newwin"){
-							for(var j=0;_obj.selects&&j<_obj.selects.length;j++){
-								if(["n_winincog"].contains(_obj.selects[j].type)){
-									_obj.checks.push({type:_obj.selects[j].type,value:(_obj.selects[j].value=="s_yes"?true:false)});
-									_obj.selects.splice(j,1);
-									
-								}
-							}
-						}else if(_obj.name=="reload"){
-							for(var j=0;_obj.selects&&j<_obj.selects.length;j++){
-								if(["n_reload_clear"].contains(_obj.selects[j].type)){
-									_obj.checks.push({type:_obj.selects[j].type,value:(_obj.selects[j].value=="s_yes"?true:false)});
-									_obj.selects.splice(j,1);
-									
-								}
-							}
-						}else if(_obj.name=="script"){
-							for(var j=0;_obj.selects&&j<_obj.selects.length;j++){
-								if(["n_jq"].contains(_obj.selects[j].type)){
-									_obj.checks.push({type:_obj.selects[j].type,value:(_obj.selects[j].value=="s_yes"?true:false)});
-									_obj.selects.splice(j,1);
-									
-								}
-							}
-						}else if(["next","previous","newtab","open","openclip","txtsearch","openlnk","openimg","imgsearch","crpages","source",""].contains(_obj.name)){
-							for(var j=0;_obj.selects&&j<_obj.selects.length;j++){
-								if(["n_pin"].contains(_obj.selects[j].type)){
-									_obj.checks.push({type:_obj.selects[j].type,value:(_obj.selects[j].value=="s_pin"?true:false)});
-									_obj.selects.splice(j,1);
-									
-								}
-							}
-						}else if(_obj.name=="scroll"){
-							for(var j=0;_obj.selects&&j<_obj.selects.length;j++){
-								if(["n_effect"].contains(_obj.selects[j].type)){
-									_obj.checks.push({type:_obj.selects[j].type,value:(_obj.selects[j].value=="s_on"?true:false)});
-									_obj.selects.splice(j,1);
-									
-								}
-							}
-						}else if(_obj.name=="pin"){
-							_obj.selects=[];
-							_obj.selects.push({type:"n_tab",value:"s_current"});
-						}
-						_obj.checks.length==0?delete _obj.checks:null;
-						_obj.selects.length==0?delete _obj.selects:null;
-					}
-				}
-			}
-			if(!config.apps){
-
-			}else{
-				if(config.apps.rss){
-					config.apps.rss.n_pin=config.apps.rss.n_pin=="s_pin"?true:false;
-				}
-				if(config.apps.recentht){
-					config.apps.recentht.n_pin=config.apps.recentht.n_pin=="s_pin"?true:false;
-				}
-				if(config.apps.recentbk){
-					config.apps.recentbk.n_pin=config.apps.recentbk.n_pin=="s_pin"?true:false;
-				}
-			}
-			config.version=32;
-			sub.saveConf(true);
-		},
-		_31:function(){
-			console.log("31");
-			var _drgtype0=["drg","sdrg"]
-			var _drgtype=["tdrg","ldrg","idrg","tsdrg","lsdrg","isdrg"];
-			var _erraction=["txtsearch","openlnk","openimg","imgsearch"];
-			var _des=["Search texts in background","Open link in background","Open image in background"];
-			for(var i=0;i<_drgtype0.length;i++){
-				for(var ii=0;ii<_drgtype.length;ii++){
-					for(var iii=0;config[_drgtype0[i]][_drgtype[ii]]&&iii<config[_drgtype0[i]][_drgtype[ii]].length;iii++){
-						if(_erraction.contains(config[_drgtype0[i]][_drgtype[ii]][iii].name)&&_des.contains((config[_drgtype0[i]][_drgtype[ii]][iii].mydes?config[_drgtype0[i]][_drgtype[ii]][iii].mydes.value:null))){
-							for(var j=0;j<config[_drgtype0[i]][_drgtype[ii]][iii].selects.length;j++){
-								if(config[_drgtype0[i]][_drgtype[ii]][iii].selects[j].type=="n_optype"){
-									config[_drgtype0[i]][_drgtype[ii]][iii].selects[j].value="s_back";
-								}
-							}
-						}	
-					}
-				}
-			}
-			for(var i=0;i<config.mges.mges.length;i++){
-				if(config.mges.mges[i].name=="newtab"){
-					for(var ii=0;config.mges.mges[i].selects&&ii<config.mges.mges[i].selects.length;ii++){
-						if(config.mges.mges[i].selects[ii].type=="n_optype"&&config.mges.mges[i].selects[ii].value=="new"){
-							config.mges.mges[i].selects[ii].value="s_new";
-						}
-					}
-				}
-			}
-			config.version=31;
-			sub.saveConf(true);
-		},
-		f1to1_1:function(){
-			console.log("1 to 1.1");
-			for(var i=0;i<config.mges.mges.length;i++){
-				if(config.mges.mges[i].name=="test"){
-					config.mges.mges.splice(i,1);
-					break;
-				}
-			}
-			for(var i=0;i<config.mges.mges.length;i++){
-				// if(config.mges.mges[i].name=="test"){
-				// 	config.mges.mges.splice(i,1);
-				// }
-				if(config.mges.mges[i].name=="txtsearch"||config.mges.mges[i].name=="imgsearch"){
-					config.mges.mges[i].selects.push({type:"n_encoding",value:"s_uri"});
-				}
-				for(var ii=0;config.mges.mges[i].selects&&ii<config.mges.mges[i].selects.length;ii++){
-					if(config.mges.mges[i].selects[ii].type.indexOf("s_")==0){
-						config.mges.mges[i].selects[ii].type=config.mges.mges[i].selects[ii].type.replace("s_","n_")
-					}
-					if(config.mges.mges[i].selects[ii].type=="txtengine"||config.mges.mges[i].selects[ii].type=="imgengine"){
-						config.mges.mges[i].selects[ii].type="n_"+config.mges.mges[i].selects[ii].type;
-					}
-				}
-			}
-			var arraydrg=["tdrg","ldrg","idrg"];
-			for(var i=0;i<3;i++){
-				for(var ii=0;ii<config.drg[arraydrg[i]].length;ii++){
-					if(config.drg[arraydrg[i]][ii].name=="txtsearch"
-						||config.drg[arraydrg[i]][ii].name=="imgsearch"){
-						config.drg[arraydrg[i]][ii].selects.push({type:"n_encoding",value:"s_uri"});
-					}
-					for(var iii=0;config.drg[arraydrg[i]][ii].selects&&iii<config.drg[arraydrg[i]][ii].selects.length;iii++){
-						if(config.drg[arraydrg[i]][ii].selects[iii].type.indexOf("s_")==0){
-							config.drg[arraydrg[i]][ii].selects[iii].type=config.drg[arraydrg[i]][ii].selects[iii].type.replace("s_","n_")
-						}
-						if(config.drg[arraydrg[i]][ii].selects[iii].type=="txtengine"||config.drg[arraydrg[i]][ii].selects[iii].type=="imgengine"){
-							config.drg[arraydrg[i]][ii].selects[iii].type="n_"+config.drg[arraydrg[i]][ii].selects[iii].type;
-						}
-					}
-				}
-			}
-			var arraydrg=["tsdrg","lsdrg","isdrg"];
-			for(var i=0;i<3;i++){
-				for(var ii=0;ii<config.sdrg[arraydrg[i]].length;ii++){
-					if(config.sdrg[arraydrg[i]][ii].name=="txtsearch"
-						||config.sdrg[arraydrg[i]][ii].name=="imgsearch"){
-						config.sdrg[arraydrg[i]][ii].selects.push({type:"n_encoding",value:"s_uri"});
-					}
-					for(var iii=0;config.sdrg[arraydrg[i]][ii].selects&&iii<config.sdrg[arraydrg[i]][ii].selects.length;iii++){
-						if(config.sdrg[arraydrg[i]][ii].selects[iii].type.indexOf("s_")==0){
-							config.sdrg[arraydrg[i]][ii].selects[iii].type=config.sdrg[arraydrg[i]][ii].selects[iii].type.replace("s_","n_")
-						}
-						if(config.sdrg[arraydrg[i]][ii].selects[iii].type=="txtengine"||config.sdrg[arraydrg[i]][ii].selects[iii].type=="imgengine"){
-							config.sdrg[arraydrg[i]][ii].selects[iii].type="n_"+config.sdrg[arraydrg[i]][ii].selects[iii].type;
-						}
-					}
-				}
-			}
-			config.version=1.1;
-			sub.saveConf(true);
-		},
-		f1_1to1_3:function(){
-			console.log("1.1 to 1.2")
-			var en=["txtengine","imgengine"];
-			for(var i=0;i<en.length;i++){
-				for(var ii=0;ii<config.general.engine[en[i]].length;ii++){
-					if(!config.general.engine[en[i]][ii]){
-						config.general.engine[en[i]].splice(ii,1);
-					}
-				}
-			}
-			config.version=1.3;
-			sub.saveConf(true);
-		},
-		f1_3to1_4:function(){
-			console.log("1.3 to 1.4");
-			config.general.settings.notif=false;
-			for(var i=0;i<config.mges.mges.length;i++){
-				if(["up","down","top","bottom"].contains(config.mges.mges[i].name)){
-					config.mges.mges[i].selects.push({type:"n_scroll",value:"s_"+config.mges.mges[i].name});
-					config.mges.mges[i].name="scroll";
-				}
-			}
-			config.version=1.4;
-			sub.saveConf(true);
-		},
-		f1_4to1_5:function(){
-			for(var i=0;i<config.mges.mges.length;i++){
-				if(config.mges.mges[i].name=="scroll"&&!config.mges.mges[i].mydes.type){
-					config.mges.mges[i].mydes.type=true;
-					for(var ii=0;ii<config.mges.mges[i].selects.length;ii++){
-						if(config.mges.mges[i].selects[ii].type=="n_scroll"){
-							config.mges.mges[i].mydes.value=getDefault.i18n("init_scroll_"+config.mges.mges[i].selects[ii].value.substr(2))
-						}
-					}
-				}
-			}
-			config.version=1.5;
-			sub.saveConf(true);
-		},
-		f1_5to1_6:function(){
-			config.general.settings.lang="lang_en";
-			config.version=1.6;
-			sub.saveConf(true);
-		},
-		f1_6to2_0:function(){
-			config.plus={};
-			config.plus.menuPin=false;
-			if(config.general.engine.txtengine[0].url=="https://www.google.com/search?hl=zh-CN&q=%s"){
-				config.general.engine.txtengine[0].url="https://www.google.com/search?q=%s";
-			}
-			config.version=2;
-			sub.saveConf(true);
-		},
-		f2_0to2_2:function(){
-			for(var i=0;i<config.mges.mges.length;i++){
-				if(config.mges.mges[i].name=="close"){
-					config.mges.mges[i].checks=[];
-					config.mges.mges[i].checks[0]={type:"n_close_keep",value:false}
-				}
-				if(config.mges.mges[i].name=="recentbk"||config.mges.mges[i].name=="recentht"){
-					config.mges.mges[i].selects=[];
-					config.mges.mges[i].checks=[];
-					config.mges.mges[i].selects=[
-						{type:"n_target",value:"s_new"},
-						{type:"n_new_position",value:"s_default"},
-						{type:"n_pin",value:false}
-					];
-					config.mges.mges[i].checks[0]={type:"n_appwin_close",value:true}
-				}
-			}
-			config.version=2.2;
-			sub.saveConf(true);
-		},
-		f2_2to2_3:function(){
-			for(var i=0;i<config.mges.mges.length;i++){
-				if(config.mges.mges[i].name=="zoom1"){
-					config.mges.mges[i].name="zoom";
-				}
-			}
-			config.version=2.3;
-			sub.saveConf(true);
-		},
-		f2_3to2_4:function(){
-			for(var i=0;i<config.mges.mges.length;i++){
-				var _flag=false,
-					_obj=config.mges.mges[i];
-				if(_obj.name=="recentbk"||_obj.name=="recentht"||_obj.name=="recentclosed"||_obj.name=="synced"){
-					_flag=true;
-				}else if(_obj.name=="rss"){
-					if(!config.apps){config.apps={}}
-					if(!config.apps.rss){config.apps.rss={}}
-					if(!config.apps.rss.feed){config.apps.rss.feed=[]}
-					if(!config.apps.rss.config){config.apps.rss.config={
-						n_target:"s_back",
-						n_index_new:"s_default",
-						n_pin:"s_unpin",
-						n_appwin_close:false						
-					}}
-					config.apps.rss.feed.push(_obj.texts[0].value);
-					_flag=true;
-				}
-				if(_flag){
-					config.mges.mges[i]={}
-					config.mges.mges[i]={
-						name:_obj.name,
-						direct:_obj.direct,
-						mydes:_obj.mydes,
-						texts:[],
-						checks:[],
-						selects:[]
-					}					
-				}
-			}
-			delete config.plus.menuPin;
-			config.version=2.41;
-			sub.saveConf(true);
-		},
-		f2_4to2_41:function(){
-			config.mges.mges=defaultConf.mges.mges;
-			config.version=2.41;
-			sub.saveConf(true);
-			alert("Hi,I am so sorry.\nI made a mistake, smartUp's mouse gestures can't work. \nThe mouse gestures actions have been reseted!");
-		},
-		f2_41to2_5:function(){
-			if(config.general.settings.boxzoom===undefined){
-				config.general.settings.boxzoom=false;
-			}
-			config.version=2.5;
-			sub.saveConf(true);
-		},
-		f2_5to2_6:function(){
-			for(var i=0;i<config.general.engine.txtengine.length;i++){
-				if(config.general.engine.txtengine[i].url=="http://image.baidu.com/i?objurl=%s"){
-					config.general.engine.txtengine[i].url="http://www.baidu.com/s?wd=%s";
-				}
-			}
-			config.version=2.6;
-			sub.saveConf(true);
-		},
-		f2_6to2_7:function(){
-			if(config.version==2.61){
-				config.mges.ui.direct.width=defaultConf.mges.ui.direct.width;
-				config.mges.ui.direct.style=defaultConf.mges.ui.direct.style;
-				config.mges.ui.allaction=defaultConf.mges.ui.allaction;
-				config.drg.ui.direct.width=defaultConf.drg.ui.direct.width;
-				config.drg.ui.direct.style=defaultConf.drg.ui.direct.style;
-				config.drg.ui.allaction=defaultConf.drg.ui.allaction;
-			}else if(config.version==2.62){
-
-			}else{
-				config.mges.ui.note=defaultConf.mges.ui.note;
-				config.mges.ui.tip.withdir=false;
-				config.mges.ui.direct.width=defaultConf.mges.ui.direct.width;
-				config.mges.ui.direct.style=defaultConf.mges.ui.direct.style;
-				config.mges.ui.allaction=defaultConf.mges.ui.allaction;
-				config.drg.ui.note=defaultConf.drg.ui.note;
-				config.drg.ui.tip.withdir=true;
-				config.drg.ui.direct.width=defaultConf.drg.ui.direct.width;
-				config.drg.ui.direct.style=defaultConf.drg.ui.direct.style;
-				config.drg.ui.allaction=defaultConf.drg.ui.allaction;		
-			}
-			config.version=2.7;
-			sub.saveConf(true);
-		},
-		f2_7to2_8:function(){
-			var obj=[config.mges.mges,config.drg.tdrg,config.drg.ldrg,config.drg.idrg,config.sdrg.tsdrg,config.sdrg.lsdrg,config.sdrg.isdrg];
-			for(var ii=0;ii<obj.length;ii++){
-				for(var i=0;i<obj[ii].length;i++){
-					if(obj[ii][i].mydes&&!obj[ii][i].mydes.value){
-						delete obj[ii][i].mydes;
-					}
-					if(obj[ii][i].note&&!obj[ii][i].note.value){
-						delete obj[ii][i].note;
-					}
-					if(obj[ii][i].selects&&obj[ii][i].selects.length==0){
-						delete obj[ii][i].selects;
-					}
-					if(obj[ii][i].texts&&obj[ii][i].texts.length==0){
-						delete obj[ii][i].texts;
-					}
-					if(obj[ii][i].checks&&obj[ii][i].checks.length==0){
-						delete obj[ii][i].checks;
-					}
-					if(obj[ii][i].ranges&&obj[ii][i].ranges.length==0){
-						delete obj[ii][i].ranges;
-					}
-
-					if(obj[ii][i].type){delete obj[ii][i].type}
-					if(obj[ii][i].tip){delete obj[ii][i].tip}
-					if(obj[ii][i].name=="script"&&obj[ii][i].texts){
-						delete obj[ii][i].texts;
-					}
-				}				
-			}
-			config.general.settings.theme="colorful";
-			config.version=2.8;
-			sub.saveConf(true);
-		},
-		f2_8to2_9:function(){
-			config.apps?(delete config.apps):null;
-			config.general.settings.boxzoom?delete config.general.settings.boxzoom:null;
-			var _array=["n_reload","n_stop","n_target_np","n_new_position","n_close","n_target","n_switchtab","n_move","n_detach","n_copytabele_target","n_win_type","n_win_incog","n_bookmark","n_savepage","n_mail_target"];
-			var _obj={
-				n_reload:"n_tab",
-				n_stop:"n_tab",
-				n_target_np:"n_optype",
-				n_new_position:"n_position",
-				n_close:"n_tab",
-				n_target:"n_optype",
-				n_switchtab:"n_position",
-				n_move:"n_position_lrhl",
-				n_detach:"n_tab",
-				n_copytabele_target:"n_tab_single",
-				n_win_type:"n_wintype",
-				n_win_incog:"n_winincog",
-				n_bookmark:"n_tab",
-				n_savepage:"n_tab",
-				n_mail_target:"n_tab"
-			}
-
-			var _arrayobj=[config.sdrg.tsdrg,config.sdrg.isdrg,config.sdrg.lsdrg,config.drg.tdrg,config.drg.ldrg,config.drg.idrg,config.mges.mges];
-			for(var i=0;i<_arrayobj.length;i++){
-				for(var ii=0;ii<_arrayobj[i].length;ii++){
-					for(var iii=0;_arrayobj[i][ii].selects&&iii<_arrayobj[i][ii].selects.length;iii++){
-						if(_array.contains(_arrayobj[i][ii].selects[iii].type)){
-							_arrayobj[i][ii].selects[iii].type=_obj[_arrayobj[i][ii].selects[iii].type];
-						}
-					}
-				}
-			}
-
-			for(var i=0;i<config.mges.mges.length;i++){
-				if(config.mges.mges[i].name=="switchtab"){
-					config.mges.mges[i].selects[0].type="n_tab_lrhl";
-				}
-				if(config.mges.mges[i].name=="saveimg"){
-					config.mges.mges[i].selects.push({type:"n_notif",value:"s_yes"})
-				}
-				if(config.mges.mges[i].name=="bookmark"){
-					config.mges.mges[i].selects.push({type:"n_notif",value:"s_yes"})
-				}
-			}
-
-			for(var i=0;i<config.general.script.script.length;i++){
-				config.general.script.script[i].content=config.general.script.script[i].script;
-				delete config.general.script.script[i].script;
-			}
-			for(var i=0;i<config.general.script.script.length;i++){
-				delete config.general.script.script[i].script;
-			}
-			for(var i=0;i<config.general.engine.txtengine.length;i++){
-				config.general.engine.txtengine[i].content=config.general.engine.txtengine[i].url;
-			}
-			for(var i=0;i<config.general.engine.txtengine.length;i++){
-				delete config.general.engine.txtengine[i].url;
-			}
-			for(var i=0;i<config.general.engine.imgengine.length;i++){
-				config.general.engine.imgengine[i].content=config.general.engine.imgengine[i].url;
-			}
-			for(var i=0;i<config.general.engine.imgengine.length;i++){
-				delete config.general.engine.imgengine[i].url;
-			}
-
-			config.general.settings.appnotif=true;
-			config.version=2.9;
-			sub.saveConf(true);
-		},
-		f29tof30:function(){
-			var _apps=["rss","tablist","random","extmgm","recentbk","recentht","recentclosed","synced","base64","qr","numc","speaker"];
-			for(var i=0;i<_apps.length;i++){
-				if(!config.apps){break;}
-				if(config.apps[_apps[i]]&&config.apps[_apps[i]].config){
-					if(typeof config.apps[_apps[i]].config=="object"){
-						delete config.apps[_apps[i]];
-					}
-				}
-			}
-
-			for(var i=0;i<config.drg.idrg.length;i++){
-				if(config.drg.idrg[i].name=="saveimg"){
-					//config.drg.idrg[i].selects.push({type:"n_notif",value:"s_yes"})
-					config.drg.idrg[i].selects?null:config.drg.idrg[i].selects=[];
-					config.drg.idrg[i].selects.push({type:"n_notif",value:"s_yes"});
-				}
-			}
-			for(var i=0;i<config.drg.ldrg.length;i++){
-				if(config.drg.ldrg[i].name=="bookmark"){
-					config.drg.ldrg[i].selects.push({type:"n_notif",value:"s_yes"})
-				}
-			}
-			for(var i=0;i<config.sdrg.isdrg.length;i++){
-				if(config.sdrg.isdrg[i].name=="saveimg"){
-					config.sdrg.isdrg[i].selects?null:config.sdrg.isdrg[i].selects=[];
-					config.sdrg.isdrg[i].selects.push({type:"n_notif",value:"s_yes"});
-				}
-			}
-			for(var i=0;i<config.sdrg.lsdrg.length;i++){
-				if(config.sdrg.lsdrg[i].name=="bookmark"){
-					config.sdrg.lsdrg[i].selects.push({type:"n_notif",value:"s_yes"})
-				}
-			}
-
-			var _drgtype0=["drg","sdrg"]
-			var _drgtype=["tdrg","ldrg","idrg","tsdrg","lsdrg","isdrg"];
-			var _erraction=["txtsearch","openlnk","openimg","imgsearch"];
-			var _errobj={
-				txtsearch:[{"type":"n_txtengine","value":"0"},{"type":"n_encoding","value":"s_none"},{"type":"n_optype","value":"s_current"},{"type":"n_position","value":"s_default"},{"type":"n_pin","value":"s_unpin"}],
-				openlnk:[{"type":"n_optype","value":"s_current"},{"type":"n_position","value":"s_default"},{"type":"n_pin","value":"s_unpin"}],
-				openimg:[{"type":"n_optype","value":"s_current"},{"type":"n_position","value":"s_default"},{"type":"n_pin","value":"s_unpin"}],
-				imgsearch:[{"type":"n_imgengine","value":"0"},{"type":"n_encoding","value":"s_none"},{"type":"n_optype","value":"s_current"},{"type":"n_position","value":"s_default"},{"type":"n_pin","value":"s_unpin"}]
-			}
-			for(var i=0;i<_drgtype0.length;i++){
-				for(var ii=0;ii<_drgtype.length;ii++){
-					for(var iii=0;config[_drgtype0[i]][_drgtype[ii]]&&iii<config[_drgtype0[i]][_drgtype[ii]].length;iii++){
-						if(_erraction.contains(config[_drgtype0[i]][_drgtype[ii]][iii].name)&&!config[_drgtype0[i]][_drgtype[ii]][iii].selects){
-							config[_drgtype0[i]][_drgtype[ii]][iii].selects={}
-							config[_drgtype0[i]][_drgtype[ii]][iii].selects=_errobj[config[_drgtype0[i]][_drgtype[ii]][iii].name]
-						}	
-					}
-				}
-			}
-
-			config.mges.settings.txttourl=true;
-			config.mges.settings.lnktoimg=false;
-			config.version=30;
-			sub.saveConf(true);
-		}
-	},
 	funOnMessage:function(message,sender,sendResponse){
 		console.log(message);
 		console.log(sender);
@@ -4071,15 +2818,21 @@ var sub={
 		switch(message.type){
 			case"evt_getconf":
 			case"pop_getconf":
-			case"opt_getconf":
-				let _conf={
+				sendResponse({
 					type:message.type,
-					defaultConf:defaultConf,
 					config:config,
 					devMode:devMode,
 					os:sub.cons.os
-				}
-				sendResponse(_conf);
+				});
+				break;
+			case"opt_getconf":
+				sendResponse({
+					type:message.type,
+					defaultConf:getDefaultConf(),
+					config:config,
+					devMode:devMode,
+					os:sub.cons.os
+				});
 				break;
 			case"opt_getpers":
 				sub.checkPermission(message.value.thepers,message.value.theorgs,message.value.theFunction,message.value.msg);
@@ -4087,17 +2840,8 @@ var sub={
 			case"per_getconf":
 				sendResponse(sub.cons.permissions);
 				break;
-			case"apps_saveconf":
-				sub.action.apps_saveconf(message,sendResponse);
-				break;
-			case"apps_test":
-				sendResponse({value:false});
-				break;
 			case"getappconf":
 				sendResponse(sub.cons[message.apptype]);
-				break;
-			case"apps_getvalue":
-				sendResponse({type:message.apptype,config:config.apps[message.apptype],value:sub.cons[message.apptype]})
 				break;
 			case"action_np":
 				sub.action.next();
@@ -4251,675 +2995,6 @@ var sub={
 				}
 				sub.initCurrent(sender,sub.theConf);
 				break
-			case"getDonateData":
-				sendResponse({type:"donateData",value:sub.cons.donateData})
-				break;
-			case"setDonateData":
-				sub.cons.donateData=message.value;
-				break;
-			case"appsAction":
-				sub.apps[message.app][message.action](message,sender,sendResponse);
-				//sub.appsAction(message,sendResponse);
-				break;
-		}
-	},
-	appsAction:function(message,sendResponse){
-		sub.apps[message.app][message.action](message,sendResponse);
-	},
-	apps:{
-		autoreload:{
-			clearTimers:function(tabId){
-				if(autoreloadTimers[tabId]){
-					clearInterval(autoreloadTimers[tabId].timer);
-					clearInterval(autoreloadTimers[tabId].countDown);
-					delete autoreloadTimers[tabId];
-				}
-			},
-			reload:function(message,sender,sendResponse){
-				var tabId=sender&&sender.tab?sender.tab.id:null;
-				if(tabId===null){return;}
-				if(message.value.type=="start"){
-					if(!sub.cons.autoreload){
-						sub.cons.autoreload={};
-					}
-					this.clear(message,sender,sendResponse);
-					var intervalSec=Math.max(1,Number(message.value.interval)||10);
-					sub.cons.autoreload[tabId]={
-						interval:intervalSec,
-						timeRemain:intervalSec,
-						iconCountdown:!!message.value.iconCountdown,
-						bypassCache:!!message.value.bypassCache,
-						nextReloadAt:Date.now()+intervalSec*1000
-					};
-					saveSessionState("_su_autoreload",sub.cons.autoreload);
-					if(chrome.alarms){
-						chrome.alarms.create("su_autoreload_"+tabId,{periodInMinutes:intervalSec/60});
-					}
-					autoreloadTimers[tabId]={};
-					if(sub.cons.autoreload[tabId].iconCountdown){
-						chrome.action.setBadgeText({text:String(intervalSec),tabId:tabId},function(){void chrome.runtime.lastError;});
-					}
-					autoreloadTimers[tabId].countDown=setInterval(function(){
-						var entry=sub.cons.autoreload&&sub.cons.autoreload[tabId];
-						if(!entry){return;}
-						entry.timeRemain=Math.max(0,Math.ceil((entry.nextReloadAt-Date.now())/1000));
-						if(entry.iconCountdown){
-							chrome.action.setBadgeText({text:String(entry.timeRemain),tabId:tabId},function(){void chrome.runtime.lastError;});
-						}
-					},1000);
-					if(intervalSec<30){
-						autoreloadTimers[tabId].timer=setInterval(function(){
-							var entry=sub.cons.autoreload&&sub.cons.autoreload[tabId];
-							if(!entry){return;}
-							chrome.tabs.reload(tabId,{bypassCache:entry.bypassCache},function(){void chrome.runtime.lastError;});
-							entry.nextReloadAt=Date.now()+entry.interval*1000;
-							entry.timeRemain=entry.interval;
-							saveSessionState("_su_autoreload",sub.cons.autoreload);
-						},intervalSec*1000);
-					}
-				}else{
-					this.clear(message,sender,sendResponse);
-				}
-			},
-			clear:function(message,sender,sendResponse,explicitTabId){
-				var tabId=(explicitTabId!==undefined)?explicitTabId:(sender&&sender.tab?sender.tab.id:null);
-				if(tabId===null){return;}
-				sub.apps.autoreload.clearTimers(tabId);
-				if(chrome.alarms){
-					chrome.alarms.clear("su_autoreload_"+tabId,function(){void chrome.runtime.lastError;});
-				}
-				if(sub.cons.autoreload&&sub.cons.autoreload[tabId]){
-					delete sub.cons.autoreload[tabId];
-					saveSessionState("_su_autoreload",sub.cons.autoreload);
-				}
-				chrome.action.setBadgeText({text:"",tabId:tabId},function(){void chrome.runtime.lastError;});
-			},
-			getConf:function(message,sender,sendResponse){
-				sendResponse({config:config.apps[message.app],value:sub.cons[message.app],tabId:sender.tab.id});
-			}
-		},
-		rss:{
-			getMessage:function(message,sender,sendResponse){
-				console.log(message);
-				var url=message.value;
-				var tabId=sender&&sender.tab?sender.tab.id:null;
-				fetch(url)
-					.then(response => response.text())
-					.then(str => sendToOffscreen({action:"parseRss",xml:str,defaultImg:chrome.runtime.getURL("/image/rss.svg")}))
-					.then(resp=>{
-						if(resp&&resp.ok&&tabId!==null){
-							chrome.tabs.sendMessage(tabId,{type:"rssData",value:resp.data,feedURL:url},function(){void chrome.runtime.lastError;});
-						}
-					})
-					.catch(err=>console.log(err))
-			},
-			openItem:function(message){
-				let _URL=message.value,
-					_Target=config.apps[message.app].n_optype,
-					_Index=sub.getIndex(config.apps[message.app].n_position,"new")[0],
-					_Pin=config.apps[message.app].n_pin;
-				sub.open(_URL,_Target,_Index,_Pin);
-			}
-		},
-		tablist:{
-			tabClose:function(message){
-				message.value?chrome.tabs.remove(Number(message.value)):null;			
-			},
-			tabSwitch:function(message){
-				message.value?chrome.tabs.update(Number(message.value),{active:true}):null;
-			}
-		},
-		jslist:{
-			jsRun:function(message){
-				console.warn("smartUp MV3: arbitrary custom script execution is not supported.");
-				sub.showNotif("basic",sub.getI18n("ext_name"),"Manifest V3 does not allow executing arbitrary custom script strings.");
-			}
-		},
-		appslist:{
-			openApp:function(message){
-				sub.action[message.value]();
-			}
-		},
-		recentbk:{
-			openItem:function(message){
-				let _URL=message.value,
-					_Target=config.apps[message.app].n_optype,
-					_Index=sub.getIndex(config.apps[message.app].n_position,"new")[0],
-					_Pin=config.apps[message.app].n_pin;
-				sub.open(_URL,_Target,_Index,_Pin);
-			}
-		},
-		recentht:{
-			openItem:function(message){
-				let _URL=message.value,
-					_Target=config.apps[message.app].n_optype,
-					_Index=sub.getIndex(config.apps[message.app].n_position,"new")[0],
-					_Pin=config.apps[message.app].n_pin;
-				sub.open(_URL,_Target,_Index,_Pin);
-			}
-		},
-		recentclosed:{
-			openItem:function(message){
-				chrome.sessions.restore(message.value);
-			}
-		},
-		synced:{
-			openItem:function(message){
-				chrome.sessions.restore(message.value);
-			}
-		},
-		speaker:{
-			speak:function(message){
-					switch(message.value.type){
-						case"play":
-							if(!message.value.txt){return;}
-							var _conf=config.apps[message.app];
-							var _text=message.value.txt;
-							var _voice={};
-							chrome.tts.getVoices(function(voices){
-								for(var i=0;i<voices.length;i++){
-									if(voices.voiceName==_conf.voicename){
-										if(voices[i].gender){_voice.gender=_conf.n_gender.substr(2);}
-										_voice.voiceName=voices[i].n_voicename;
-										_voice.rate=_conf.n_rate;
-										_voice.pitch=_conf.n_pitch;
-										_voice.volume=_conf.n_volume;
-										break;
-									}
-								}
-								chrome.tts.speak(_text,_voice);
-							})
-							break;
-						case"pause":
-							chrome.tts.pause()
-							break;
-						case"resume":
-							chrome.tts.resume()
-							break;
-						case"stop":
-							chrome.tts.stop()
-							break;
-					}
-			}
-		},
-		savepdf:{
-			savePDF:function(message){
-				console.log("s")
-				chrome.tabs.saveAsPDF(message.value);
-			}
-		},
-		extmgm:{
-			action:function(message,sender,sendResponse){
-				switch(message.value.actionType){
-					case"enable":
-					case"disable":
-						if(message.value.id==sub.extID||(config.apps.extmgm.always&&config.apps.extmgm.always.contains(message.value.id))){break}
-						chrome.management.setEnabled(message.value.id,message.value.actionType=="enable"?true:false,function(){});
-						break;
-					case"disableall":
-						for(var i=0;i<sub.cons.extmgm.ext_enabled.length;i++){
-							if(sub.cons.extmgm.ext_enabled[i].id==sub.extID||(config.apps.extmgm.always&&config.apps.extmgm.always.contains(sub.cons.extmgm.ext_enabled[i].id))){
-								continue;
-							}
-							chrome.management.setEnabled(sub.cons.extmgm.ext_enabled[i].id,false);
-						}
-						break;
-				}
-				sendResponse({type:"extmgm",actionDone:true});
-			},
-			getext:function(message,sender,sendResponse){
-				let _config=config.apps.extmgm.exts[message.value].id,
-					_exts=[];
-				for(var i=0;i<_config.length;i++){
-					for(var ii=0;ii<sub.cons.extmgm.exts.length;ii++){
-						if(_config[i]==sub.cons.extmgm.exts[ii].id){
-							_exts.push(sub.cons.extmgm.exts[ii]);
-							continue;
-						}
-					}
-				}
-				
-				sendResponse({exts:_exts})
-				// let _config=config.apps.extmgm.exts[message.value].id,
-				// 	_exts=[];
-				// for(var i=0;i<_config.length;i++){
-				// 	for(var ii=0;ii<sub.cons.extmgm.exts.length;ii++){
-				// 		if(_config[i]==sub.cons.extmgm.exts[ii].id){
-				// 			_exts.push(sub.cons.extmgm.exts[ii]);
-				// 			continue;
-				// 		}
-				// 	}
-				// }
-				
-				// sendResponse({exts:_exts})
-			},
-			getAllExt:function(message,sender,sendResponse){
-				sendResponse({exts:sub.cons.extmgm.exts});
-				console.log(message.extsEnable)
-				if(message.extsEnable){
-					for(var i=0;i<sub.cons.extmgm.exts.length;i++){
-						if(sub.cons.extmgm.exts[i].id==sub.extID||(config.apps.extmgm.always&&config.apps.extmgm.always.contains(sub.cons.extmgm.exts[i].id))){continue;}
-						if(message.extsEnable.id.contains(sub.cons.extmgm.exts[i].id)){
-							chrome.management.setEnabled(sub.cons.extmgm.exts[i].id,true);
-						}else{
-							chrome.management.setEnabled(sub.cons.extmgm.exts[i].id,false);
-						}
-					}
-				}
-				if(message.extsLast){
-					for(var i=0;i<sub.cons.extmgm.exts.length;i++){
-						if(sub.cons.extmgm.exts[i].id==sub.extID||(config.apps.extmgm.always&&config.apps.extmgm.always.contains(sub.cons.extmgm.exts[i].id))){continue;}
-						if(message.extsLast.contains(sub.cons.extmgm.exts[i].id)){
-							chrome.management.setEnabled(sub.cons.extmgm.exts[i].id,true);
-						}else{
-							chrome.management.setEnabled(sub.cons.extmgm.exts[i].id,false);
-						}
-					}
-				}
-			},
-			itemDisable:function(message,sender,sendResponse){
-				console.log(message)
-				chrome.management.setEnabled(message.extId,false);
-			},
-			itemEnable:function(message,sender,sendResponse){
-				console.log(message)
-				chrome.management.setEnabled(message.extId,true);
-			},
-			itemOpturl:function(message,sender,sendResponse){
-				sub.open(message.url);
-			},
-			itemUninstall:function(message,sender,sendResponse){
-				//chrome.management.uninstall(message.extId,{showConfirmDialog:false});
-				chrome.management.uninstall(message.extId,{showConfirmDialog:config.apps.extmgm.n_uninstallconfirm},function(s){
-					console.log("s")
-					chrome.management.getAll(function(exts){
-						let _exts=[];
-						for(var i=0;i<exts.length;i++){
-							_exts.push(exts[i].id)
-						}
-						console.log(_exts);
-						if(!_exts.contains(message.extId)){
-							chrome.tabs.sendMessage(sender.tab.id,{type:"itemUninstall",id:message.id,extId:message.extId});
-						}
-					})
-				});
-			},
-			enableAll:function(message,sender,sendResponse){
-				chrome.management.getAll(function(exts){
-					for(var i=0;i<exts.length;i++){
-						chrome.management.setEnabled(exts[i].id,true);
-					}
-				})
-			},
-			disableAll:function(message,sender,sendResponse){
-				chrome.management.getAll(function(exts){
-					for(var i=0;i<exts.length;i++){
-						if(exts[i].id==sub.extID||(config.apps.extmgm.always&&config.apps.extmgm.always.contains(exts[i].id))){continue;}
-						chrome.management.setEnabled(exts[i].id,false);
-					}
-				})
-			}
-		},
-		lottery:{
-			getData:function(message,sender,sendResponse){
-				chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:[]});
-				return;
-				let urlOBJ={
-					"lottery_dlt":"http://www.lottery.gov.cn/api/lottery_kj_detail.jspx?_ltype=4&_term="+message.value.term,
-					"lottery_pls":"http://www.lottery.gov.cn/api/lottery_kj_detail.jspx?_ltype=5&_term="+message.value.term
-				}
-				switch(message.value.type){
-					case"lottery_dlt":
-					case"lottery_pls":
-						fetch(urlOBJ[message.value.type])
-							.then(response => response.text())
-							.then(text => JSON.parse(DOMPurify.sanitize(text)))
-							.then(arrayData => arrayData[0])
-							.then(lottoryData =>{
-								chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:lottoryData.codeNumber,lotteryType:message.value.type});
-							})
-							.catch(err=>console.log(err))
-						break;
-					case"lottery_ssq":
-						var formData = new FormData();
-							formData.append("lottery_type", "tb");
-							formData.append("r", 1522867870);
-							formData.append("no", message.value.term);
-						var _options={
-							method:"POST",
-							body:formData
-						}
-						fetch("http://east.swlc.net.cn/LotteryNew/AnnouncementDetail.aspx",_options)
-							.then(response => response.text())
-							.then(str => sendToOffscreen({action:"parseLotteryData",html:str,start:5,end:12}))
-							.then(resp=>{
-								if(resp&&resp.ok){
-									chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:resp.data,lotteryType:message.value.type});
-								}
-							})
-						break;
-					case"lottery_sd":
-						var formData = new FormData();
-							formData.append("lottery_type", "3d");
-							formData.append("r", 1522867870);
-							formData.append("no", message.value.term);
-						var _options={
-							method:"POST",
-							body:formData
-						}
-						fetch("http://east.swlc.net.cn/LotteryNew/AnnouncementDetail.aspx",_options)
-							.then(response => response.text())
-							.then(str => sendToOffscreen({action:"parseLotteryData",html:str,start:5,end:8}))
-							.then(resp=>{
-								if(resp&&resp.ok){
-									chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:resp.data,lotteryType:message.value.type});
-								}
-							})
-						break;
-				}
-			},
-			getTerm:function(message,sender,sendResponse){
-				let urlOBJ={
-					"lottery_dlt":"http://www.lottery.gov.cn/api/get_typeBytermList.jspx?_ltype=4",
-					"lottery_pls":"http://www.lottery.gov.cn/api/get_typeBytermList.jspx?_ltype=5",
-					"lottery_ssq":"http://www.cwl.gov.cn/cwl_admin/kjxx/findIssue"
-				}
-				switch(message.value.type){
-					case"lottery_dlt":
-					case"lottery_pls":
-						fetch(urlOBJ[message.value.type])
-							.then(response => response.text())
-							.then(text => JSON.parse(text))
-							.then(arrayData => arrayData[0])
-							.then(termData =>{
-								console.log(termData);
-								chrome.tabs.sendMessage(sender.tab.id,{type:"term",value:termData.tremList});
-							})
-						break
-					case"lottery_ssq":
-						var formData = new FormData();
-							formData.append("lottery_type", "tb");
-							formData.append("r", 1522867870);
-							formData.append("no", "2019062");
-						var _options={
-							method:"POST",
-							body:formData
-						}
-						fetch("http://east.swlc.net.cn/LotteryNew/AnnouncementDetail.aspx",_options)
-							.then(response => response.text())
-							.then(str => sendToOffscreen({action:"parseLotteryTerm",html:str}))
-							.then(resp=>{
-								if(resp&&resp.ok){
-									chrome.tabs.sendMessage(sender.tab.id,{type:"term",value:resp.data});
-								}
-							})
-						break;
-					case"lottery_sd":
-						var formData = new FormData();
-							formData.append("lottery_type", "3d");
-							formData.append("r", 1522867870);
-							formData.append("no", "2019217");
-						var _options={
-							method:"POST",
-							body:formData
-						}
-						fetch("http://east.swlc.net.cn/LotteryNew/AnnouncementDetail.aspx",_options)
-							.then(response => response.text())
-							.then(str => sendToOffscreen({action:"parseLotteryTerm",html:str}))
-							.then(resp=>{
-								if(resp&&resp.ok){
-									chrome.tabs.sendMessage(sender.tab.id,{type:"term",value:resp.data});
-								}
-							})
-						break;
-				}
-			}
-		},
-		pxmovie:{
-			getList:function(message,sender,sendResponse){
-				chrome.tabs.sendMessage(sender.tab.id,{type:"list",value:[]});
-			},
-			getData:function(message,sender,sendResponse){
-				chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:{info:[],dl:[],des:"",name:""}});
-			}
-		},
-		homepage:{
-			openItem:function(message,sender,sendResponse){
-				let _URL=message.value,
-					_Target=config.apps[message.app].n_optype,
-					_Index=sub.getIndex(config.apps[message.app].n_position,"new")[0],
-					_Pin=config.apps[message.app].n_pin;
-				sub.open(_URL,_Target,_Index,_Pin);
-			},
-			getImageURL:async function(message,sender,sendResponse){
-				let db=await sub.IDB.DBGet("homepage"),
-					data;
-				if(db.version<2){
-					db.close();
-					data=await sub.IDB.initApps("homepage");
-					console.log(data)
-				}else{
-					data=await sub.IDB.itemGet(db,"bingimg",0);
-				}
-				console.log(data)
-				if(data){
-					data={
-						id:0,
-						imageURL:data.base64,
-						copyrightString:data.copyrightString,
-						copyrightURL:data.copyrightURL
-					}
-					chrome.tabs.sendMessage(sender.tab.id,{type:"imageURL",value:data});
-					return;
-				}
-
-				try {
-					let response = await fetch("https://bing.com/HPImageArchive.aspx?idx=0&n=1");
-					let xmlText = await response.text();
-					let resp = await sendToOffscreen({action:"parseBingImage",xml:xmlText});
-					if(resp&&resp.ok){
-						let _data=resp.data;
-						if(getMeta("homepageURL")!=_data.imageURL){
-							chrome.tabs.sendMessage(sender.tab.id,{type:"imageURL",value:_data});
-							sub.apps.homepage.getImage(message,sender,sendResponse,_data);
-						}
-					}
-				} catch(e) {
-					console.log(e.toString());
-				}
-			},
-			getImage:async function(message,sender,sendResponse,data){
-				return;
-			},
-			setListId:function(message,sender,sendResponse){
-				setMeta("homepageListId",message.value);
-			}
-		},
-		tbkjx:{
-			getData:function(message,sender,sendResponse){
-				// =======================
-				// let _url="tbkjx.json",
-				// 	_configURL="https://quan.zimoapps.com/push/config.json"+"?"+sub.date.getTime();
-				// =======================
-				let _url="https://quan.zimoapps.com/push/tbkjx.json",
-					_configURL="https://quan.zimoapps.com/push/config.json"+"?"+sub.date.getTime();
-				fetch(_configURL)
-					.then(response=>response.json())
-					.then(json=>{
-						console.log(_configURL);
-						if(!getMeta("tbkjx_dataversion")||Number(json.version)>=sub.date.get()){
-							_url=_url+"?"+sub.date.get().toString();
-							setMeta("tbkjx_dataversion",json.version);
-						}else{
-							_url=_url+"?"+getMeta("tbkjx_dataversion");
-						}
-						console.log(_url);
-						fetch(_url)
-							.then(response=>response.json())
-							.then(json=>{
-								chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:json});
-							})
-					})
-				// =======================
-
-				// let _date=new Date();
-				// _url=_url+"?"+_date.getFullYear()+((_date.getMonth()+1)<10?("0"+(_date.getMonth()+1)):(_date.getMonth()+1))+(_date.getDate()<10?("0"+_date.getDate()):_date.getDate())
-				// fetch(_url)
-				// 	.then(response=>response.json())
-				// 	.then(json=>{
-				// 		chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:json});
-				// 	})
-			},
-			itemOpen:function(message,sender,sendResponse){
-				let _URL=message.value,
-					_Target=config.apps[message.app].n_optype,
-					_Index=sub.getIndex(config.apps[message.app].n_position,"new")[0],
-					_Pin=config.apps[message.app].n_pin;
-				sub.open(_URL,_Target,_Index,_Pin);
-			}
-		},
-		notepad:{
-			get:async function(message,sender,sendResponse){
-				let db=await sub.IDB.DBGet("notepad"),
-					data;
-				if(db.version<2){
-					db.close();
-					data=await sub.IDB.initApps("notepad");
-				}else{
-					data=await sub.IDB.itemGet(db,"note",0);
-				}
-					console.log(data)
-				if(data){
-					console.log("get")
-					message.type="appsListener_get";
-					message.data=data;
-					chrome.tabs.sendMessage(sender.tab.id,message);	
-				}
-			},
-			set:async function(message,sender,sendResponse){
-				let db=await sub.IDB.DBGet("notepad");
-					db=await sub.IDB.itemModify(db,"note",message.value.data.id,message.value.data);
-			}
-		},
-		shorturl:{
-			getURL:async function(message,sender,sendResponse){
-				chrome.tabs.sendMessage(sender.tab.id,{type:"err",app:"shorturl",value:"disabled"});
-			}
-		}
-	},
-	IDB:{
-		initApps:function(appname){
-			return new Promise((resolve,reject)=>{
-				let db;
-				switch(appname){
-					case"homepage":
-						(async function(){
-							db=await sub.IDB.DBUpgrade(appname,2);
-							db=await sub.IDB.DBInit(db,"bingimg","id");
-							db=await sub.IDB.itemSet(db,"bingimg",{
-								id:0,
-								imageURL:"",
-								copyrightString:"",
-								copyrightURL:""
-							});
-							resolve(db);
-						})()
-						break;
-					case"notepad":
-						(async function(){
-							db=await sub.IDB.DBUpgrade(appname,2);
-							db=await sub.IDB.DBInit(db,"note","id");
-							db=await sub.IDB.itemSet(db,"note",{
-								id:0,
-								item:[
-									{
-										title:sub.getI18n("notepad_defalut_title"),
-										content:sub.getI18n("notepad_defalut_content")
-									}
-								]
-							});
-							resolve(db);
-						})()
-						break;
-				}				
-			})
-		},
-		itemDel:function(db,storeName,key){
-			return new Promise((resolve,reject)=>{
-				let request=db.transaction(storeName,"readwrite").objectStore(storeName).delete(key);
-				request.onerror=reject;
-				request.onsuccess=function(e){
-					resolve(e.target.result);
-				}
-			})
-		},
-		itemModify:function(db,storeName,key,newData){
-			return new Promise(async (resolve,reject)=>{
-				let request=db.transaction(storeName,"readonly").objectStore(storeName).get(key);
-				request.onerror=reject;
-				request.onsuccess=function(e){
-					if(e.target.result){
-						let _request=db.transaction(storeName,"readwrite").objectStore(storeName).put(newData);
-						_request.onerror=reject;
-						_request.onsuccess=function(e){
-							resolve(newData);
-						}
-					}else{
-						reject("err");
-					}
-				}
-			})
-		},
-		itemGet:function(db,storeName,key){
-			if(key==null){return;}
-			return new Promise((resolve,reject)=>{
-				let request=db.transaction(storeName,"readonly").objectStore(storeName).get(key);
-					request.onerror=reject;
-					request.onsuccess=function(e){
-						console.log(e.target);
-						resolve(e.target.result);
-					}
-			});
-		},
-		itemSet:function(db,storeName,data/*object,{xx:"xx",...}*/){
-			return new Promise((resolve,reject)=>{
-				let request=db.transaction(storeName,"readwrite").objectStore(storeName).add(data);
-				request.onerror=reject;
-				request.onsuccess=function(e){
-					console.log(e.target);
-					resolve(data);
-				}
-			})
-		},
-		DBInit:function(db,storeName/*string*/,keyPath/*string*//*,indexarray,[{xx:"xx"},...]*/){
-			return new Promise((resolve,reject)=>{
-				let store=db.createObjectStore(storeName,{keyPath:keyPath});
-				store.transaction.onerror=reject;
-				store.transaction.oncomplete=function(e){
-					resolve(e.target.db);
-				}
-			})
-		},
-		DBUpgrade:function(dbname,ver){
-			ver=ver||1;
-			return new Promise((resolve,reject)=>{
-				let request=indexedDB.open(dbname,ver);
-				request.onerror=reject;
-				request.onupgradeneeded=function(e){
-					resolve(e.target.result);
-				};
-			})
-		},
-		DBGet:function(dbname){
-			return new Promise((resolve,reject)=>{
-				const request=indexedDB.open(dbname);
-				request.onerror=reject;
-				request.onsuccess=function(e){
-					let db=e.target.result;
-					console.log(db.name);
-					resolve(db);
-				}
-			})
 		}
 	}
 }
@@ -4927,14 +3002,13 @@ var sub={
 chrome.action.onClicked.addListener(function(tab){
 	ensureReady().then(function(){
 		if(config.icon.settings.type=="back"){
-			//sub.extID=chrome.runtime.id?chrome.runtime.id:null;
 			var theConf=config.icon.actions[0];
 			sub.theConf=theConf;
 			sub.initCurrent(null,sub.theConf);
 		}else{
 			chrome.tabs.query({active:true,currentWindow:true},function(tabs){
 				sub.curTab=tabs[0];
-				if(sub.curTab&&sub.curTab.url&&(sub.curTab.url.indexOf("http://")==0||sub.curTab.url.indexOf("https://")==0||sub.curTab.url.indexOf("file://")==0)){
+				if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
 					chrome.tabs.sendMessage(tabs[0].id,{type:"icon"},function(response){
 						if(chrome.runtime.lastError){
 							return;
@@ -4945,14 +3019,13 @@ chrome.action.onClicked.addListener(function(tab){
 							var theConf=config.icon.actions[0];
 							sub.theConf=theConf;
 							sub.initCurrent(null,sub.theConf);
-							console.log(sub.message)
 						}
 					});
 				}
-			})
+			});
 		}
 	});
-})
+});
 
 chrome.tabs.onActivated.addListener(function(info){
 	ensureReady().then(function(){
@@ -4966,48 +3039,16 @@ chrome.storage.onChanged.addListener(function(changes,areaName){
 	}
 });
 
-if(chrome.alarms){
-	chrome.alarms.onAlarm.addListener(function(alarm){
-		if(!alarm||!alarm.name||alarm.name.indexOf("su_autoreload_")!==0){return;}
-		var tabId=parseInt(alarm.name.substr("su_autoreload_".length),10);
-		if(isNaN(tabId)){return;}
-		ensureReady().then(function(){
-			var entry=sub.cons.autoreload&&sub.cons.autoreload[tabId];
-			if(!entry){
-				chrome.alarms.clear(alarm.name,function(){void chrome.runtime.lastError;});
-				return;
-			}
-			if(autoreloadTimers[tabId]&&autoreloadTimers[tabId].timer){
-				return;
-			}
-			chrome.tabs.get(tabId,function(tab){
-				if(chrome.runtime.lastError||!tab){
-					sub.apps.autoreload.clear(null,null,null,tabId);
-					return;
-				}
-				chrome.tabs.reload(tabId,{bypassCache:!!entry.bypassCache},function(){void chrome.runtime.lastError;});
-				entry.nextReloadAt=Date.now()+entry.interval*1000;
-				entry.timeRemain=entry.interval;
-				saveSessionState("_su_autoreload",sub.cons.autoreload);
-			});
-		});
-	});
-}
-
-if(!chrome.runtime.getPlatformInfo){}
-else{
+if(chrome.runtime.getPlatformInfo){
 	ensureReady().then(function(){
 		chrome.runtime.getPlatformInfo(function(info){
 			sub.cons.os=info.os;
-			sub.checkMouseup();
 		});
 	});
 }
 
-if(!chrome.runtime.onInstalled){}
-else{
+if(chrome.runtime.onInstalled){
 	chrome.runtime.onInstalled.addListener(function(details){
-		console.log(details.reason);
 		ensureReady().then(function(){
 			chrome.windows.getAll({populate:true},function(windows){
 				for(var i=0;i<windows.length;i++){
@@ -5017,7 +3058,7 @@ else{
 						}
 					}
 				}
-			})
+			});
 			if(details.reason=="install"){
 				chrome.tabs.create({url:chrome.runtime.getURL("html/options.html")});
 			}
@@ -5025,41 +3066,39 @@ else{
 				chrome.storage.sync.get(function(items){
 					if(devMode||(items.general&&items.general.settings.notif)){
 						var notif={
-					        type:"list",
-					        title:sub.getI18n("notif_title_update"),
-					        message:"",
-					        iconUrl: "icon.png",
-					        items: [],
-					        buttons:[
+							type:"list",
+							title:sub.getI18n("notif_title_update"),
+							message:"",
+							iconUrl:"icon.png",
+							items:[],
+							buttons:[
 								{title:sub.getI18n("notif_btn_open"),iconUrl:"image/open.svg"},
-								{title:/*chrome.i18n.getMessage*/sub.getI18n("review"),iconUrl:"image/star.svg"}
+								{title:sub.getI18n("review"),iconUrl:"image/star.svg"}
 							]
-						}
+						};
 						fetch(chrome.runtime.getURL("change.log"))
 							.then(function(resp){return resp.json();})
-							.then(function(items){
-								for(var i=0;i<items.log[0].content.length;i++){
-									notif.items.push({title:i+1+". ",message:items.log[0].content[i]});
+							.then(function(logData){
+								for(var i=0;i<logData.log[0].content.length;i++){
+									notif.items.push({title:(i+1)+". ",message:logData.log[0].content[i]});
 								}
 								chrome.notifications.create("",notif,function(){void chrome.runtime.lastError;});
 							})
-							.catch(function(err){console.log(err);});
+							.catch(function(){});
 					}
-				})		
+				});
 			}
 		});
-	})
+	});
 }
 
-if(!chrome.notifications){}
-else{
-	console.log("ssss")
+if(chrome.notifications){
 	chrome.notifications.onClicked.addListener(function(id){
 		ensureReady().then(function(){
 			setMeta("showlog","true");
 			chrome.tabs.create({url:chrome.runtime.getURL("html/options.html")});
 		});
-	})
+	});
 	chrome.notifications.onButtonClicked.addListener(function(id,index){
 		switch(index){
 			case 0:
@@ -5069,50 +3108,34 @@ else{
 				chrome.tabs.create({url:"https://chrome.google.com/webstore/detail/"+chrome.runtime.id+"?hl="+navigator.language});
 				break;
 		}
-	})	
+	});
 }
 
 chrome.contextMenus.onClicked.addListener(function(info,tab){
 	ensureReady().then(function(){
 		sub.CTMclick(info,tab);
 	});
-})
+});
 chrome.tabs.onUpdated.addListener(function(tabId,changeInfo,tab){
+	if(changeInfo.status!=="complete"){return;}
 	ensureReady().then(function(){
-		sub.setIcon("normal",tabId,changeInfo,tab);
-		if(changeInfo.status=="complete"){
-			if(tab&&tab.url&&(tab.url.indexOf("http://")==0||tab.url.indexOf("https://")==0||tab.url.indexOf("file://")==0)){
-				chrome.tabs.sendMessage(tabId,{type:"status"},function(response){
-					if(chrome.runtime.lastError){
-						sub.setIcon("warning",tabId,changeInfo,tab);
-						return;
-					}
-					if(!response){
-						sub.setIcon("warning",tabId,changeInfo,tab);
-					}
-				});
-			}
+		if(tab&&sub.isInjectable(tab.url)){
+			chrome.tabs.sendMessage(tabId,{type:"status"},function(response){
+				if(chrome.runtime.lastError||!response){
+					sub.setIcon("warning",tabId,changeInfo,tab);
+				}
+			});
 		}
-
-		// get factor for action zoom
 		chrome.tabs.getZoom(tabId,function(zoomFactor){
-			if(chrome.runtime.lastError){
-				return;
-			}
-			if(!sub.temp.zoom[tabId]){
-				sub.temp.zoom[tabId]=zoomFactor;
-			}else{
+			if(!chrome.runtime.lastError){
 				sub.temp.zoom[tabId]=zoomFactor;
 			}
-		})
+		});
 	});
-})
+});
 chrome.tabs.onRemoved.addListener(function(tabId){
-	ensureReady().then(function(){
-		sub.apps.autoreload.clear(null,null,null,tabId);
-	});
-	//(sub.cons.autoreload&&sub.cons.autoreload[tabId])?window.clearInterval(sub.cons.autoreload[tabId]):null;
-})
+	delete sub.temp.zoom[tabId];
+});
 chrome.runtime.onMessageExternal.addListener(function(message,sender,sendResponse){
 	if(message&&message.target==="offscreen"){return;}
 	if(!configReady){
@@ -5122,8 +3145,8 @@ chrome.runtime.onMessageExternal.addListener(function(message,sender,sendRespons
 		return true;
 	}
 	return sub.funOnMessage(message,sender,sendResponse);
-})
-chrome.runtime.onMessage.addListener(function(message,sender,sendResponse) {
+});
+chrome.runtime.onMessage.addListener(function(message,sender,sendResponse){
 	if(message&&message.target==="offscreen"){return;}
 	if(!configReady){
 		ensureReady().then(function(){
@@ -5133,7 +3156,7 @@ chrome.runtime.onMessage.addListener(function(message,sender,sendResponse) {
 	}
 	return sub.funOnMessage(message,sender,sendResponse);
 });
-chrome.runtime.onConnect.addListener(function(port) {
+chrome.runtime.onConnect.addListener(function(port){
 	switch(port.name){
 		case"fn_copyimg":
 			port.onMessage.addListener(async function(msg){
@@ -5142,25 +3165,12 @@ chrome.runtime.onConnect.addListener(function(port) {
 					var imgResp=await fetch(sub.message.selEle.img);
 					var imgBlob=await imgResp.blob();
 					var dataUrl=await blobToDataUrl(imgBlob);
-					console.log(dataUrl);
 					port.postMessage(dataUrl);
-				}catch(e){
-					console.log(e);
-				}
-			})
+				}catch(e){}
+			});
 			break;
 	}
 });
-ensureReady().then(function(){
-	//browsersettings
-	if(chrome.browserSettings&&chrome.browserSettings.contextMenuShowEvent){
-		browser.browserSettings.contextMenuShowEvent.set({value:"mouseup"});
-		config.general.linux.cancelmenu=false;
-		sub.saveConf();
-	}else if(browserType=="fx"&&(getMeta("flag_mouseup")==null)&&(sub.cons.os=="linux"||sub.cons.os=="mac")){
-		sub.checkPermission(["browserSettings"],null,null,sub.getI18n("perdes_browsersettings"));
-		setMeta("flag_mouseup","true");
-	}
-});
+ensureReady();
 
-console.log("end")
+console.log("end");

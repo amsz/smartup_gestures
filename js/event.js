@@ -1,32 +1,9 @@
-Array.prototype.contains=function (ele) {
-    for (var i=0;i<this.length;i++){
-        if (this[i]==ele){
-            return true;
-        }
-	}
-	return false;
-}
-var editMode,editDirect,browserType;
+var editMode,editDirect,browserType="cr";
 var config={};
 let devMode,
 	extDisable=false,
 	appType={},
-	extID="jialbkkmibnohldjdhbdckemnpdpngeb";
-	
-
-//check browser
-if(navigator.userAgent.toLowerCase().indexOf("firefox")!=-1){
-	browserType="fx";
-}else if(navigator.userAgent.toLowerCase().indexOf("edge")!=-1){
-	browserType="msg";
-}else{
-	browserType="cr";
-}
-if(browserType!="cr"){
-	chrome=browser;
-}
-
-extID=chrome.runtime.id;
+	extID=chrome.runtime.id;
 
 var sue={
 	cons:{
@@ -83,21 +60,17 @@ var sue={
 	},
 	initHandle:function(){
 		if(config.general.fnswitch.fntouch){
-			document.addEventListener("touchstart",this.handleEvent,false);
-			document.addEventListener("touchmove",this.handleEvent,false);
-			document.addEventListener("touchend",this.handleEvent,false);
+			document.addEventListener("touchstart",this.handleEvent,{passive:true});
+			document.addEventListener("touchmove",this.handleEvent,{passive:true});
+			document.addEventListener("touchend",this.handleEvent,{passive:true});
 		}
 		if(config.general.fnswitch.fnmges||config.general.fnswitch.fnrges||config.general.fnswitch.fnwges){
-			console.log("initHandle")
 			document.addEventListener("mousedown",this.handleEvent,false);
 			document.addEventListener("mouseup",this.handleEvent,false);
-			document.addEventListener("mousemove",this.handleEvent,false);
-			document.addEventListener("mouseover",this.handleEvent,false);
 			document.addEventListener("contextmenu",this.handleEvent,false);
 		}
 		if(config.general.fnswitch.fndrg||config.general.fnswitch.fnsdrg){
 			window.addEventListener("dragstart",this.handleEvent,false);
-			window.addEventListener("drag", this.handleEvent,false);
 			window.addEventListener("dragover",this.handleEvent,false);
 			window.addEventListener("dragend",this.handleEvent,false);
 		}
@@ -108,16 +81,24 @@ var sue={
 			document.addEventListener("click",this.handleEvent,false);
 		}
 		if(config.general.fnswitch.fnwges){
-			window.addEventListener("wheel",this.handleEvent,false);
+			window.addEventListener("wheel",this.handleEvent,{passive:true});
 		}
 		if(config.general.fnswitch.fndca){
 			window.addEventListener("dblclick",this.handleEvent,false);
 		}
 	},
-	initHandle2:function(){
-		sue.document.addEventListener("mousemove",this.handleEvent,false);
-		sue.document.addEventListener("mouseover",this.handleEvent,false);
-		sue.document.addEventListener("contextmenu",this.handleEvent,false);
+	_moveBound:false,
+	bindMove:function(){
+		if(!sue._moveBound){
+			document.addEventListener("mousemove",sue.handleEvent,{passive:true});
+			sue._moveBound=true;
+		}
+	},
+	unbindMove:function(){
+		if(sue._moveBound){
+			document.removeEventListener("mousemove",sue.handleEvent,{passive:true});
+			sue._moveBound=false;
+		}
 	},
 	handleEvent:function(e){
 		switch(e.type){
@@ -157,19 +138,11 @@ var sue={
 			case"click":
 				if(sue.inRges){
 					e.preventDefault();
-					if(browserType=="fx"&&e.button==2){
-						sue.inRges=true;//fix firefox, it is click before contextmenu
-					}else{
-						sue.inRges=false;
-					}
+					sue.inRges=false;
 				}
 				if(sue.inWges){
 					e.preventDefault();
-					if(browserType=="fx"&&e.button==2){
-						sue.inWges=true;
-					}else{
-						sue.inWges=false;//fix firefox, it is click before contextmenu
-					}
+					sue.inWges=false;
 				}
 				if(sue.inDrg&&config.drg.settings.clickcancel){console.log("cancel");sue.break=true;sue.stopMges(e);}
 				break;
@@ -347,37 +320,26 @@ var sue={
 						){
 						break;
 					}
-					chrome.runtime.sendMessage(extID,{type:"action_dca",sendValue:sendValue,selEle:sue.selEle});
+					chrome.runtime.sendMessage(extID,{type:"action_dca",sendValue:{},selEle:sue.selEle});
 				}	
 				break;
 		}
 	},
 	exclusionMatch:(pattern,url)=>{
-		var m = url.length;
-		var n = pattern.length;
-		var dp = new Array;
-		for(var i=0;i<m+1;i++){
-			var newArray = new Array(n+1).fill(false);
-			dp.push(newArray);
-		}
-		dp[0][0] = true;
-		for (var i = 1; i <= n; ++i) {
-			if (pattern.charAt(i - 1) == '*') {
-					dp[0][i] = true;
-				} else {
-					break;
-				}
-			 }
-		for (var i = 1; i <= m; ++i) {
-			for (var j = 1; j <= n; ++j) {
-				if (pattern.charAt(j - 1) == '*') {
-					dp[i][j] = dp[i][j - 1] || dp[i - 1][j];
-				} else if (pattern.charAt(j - 1) == '?' || url.charAt(i - 1) == pattern.charAt(j - 1)) {
-					dp[i][j] = dp[i - 1][j - 1];
-				}
+		var i=0,j=0,star=-1,match=0,m=url.length,n=pattern.length;
+		while(i<m){
+			if(j<n&&(pattern.charAt(j)==="?"||pattern.charAt(j)===url.charAt(i))){
+				i++;j++;
+			}else if(j<n&&pattern.charAt(j)==="*"){
+				star=j++;match=i;
+			}else if(star!==-1){
+				j=star+1;i=++match;
+			}else{
+				return false;
 			}
 		}
-		return dp[m][n];
+		while(j<n&&pattern.charAt(j)==="*"){j++;}
+		return j===n;
 	},
 	ksa:{
 		timeout:null,
@@ -456,12 +418,6 @@ var sue={
 
 		sue.selEle={};
 		sue.selEle.txt=window.getSelection().toString();
-		// fix firefox get selection frome textbox
-		if(browserType=="fx"){
-			if(e.target.tagName.toLowerCase=="textarea"||(e.target.tagName.toLowerCase=="input"&&e.target.type=="text")){
-				sue.selEle.txt=e.target.value.substring(e.target.selectionStart,e.target.selectionEnd);
-			}
-		}
 		sue.selEle.lnk=e.href||e.target.href;
 		sue.selEle.img=sue.selEle.img?sue.selEle.img:e.target.src;
 		sue.selEle.str=e.target.innerText;
@@ -477,7 +433,6 @@ var sue={
 		sue.document=window.document.documentElement;
 		sue.drawType=["touch","actions"];
 		var _uiarray=["direct","tip","note","allaction"];
-		var _uiset=[];
 		for(var i=0;i<_uiarray.length;i++){
 			if(config[sue.drawType[0]].ui&&config[sue.drawType[0]].ui[_uiarray[i]].enable){
 				sue.UI(config[sue.drawType[0]].ui[_uiarray[i]].style);
@@ -489,9 +444,8 @@ var sue={
 		var y=e.targetTouches[0].clientY;
 		var dx=Math.abs(x-sue._lastX);
 		var dy=Math.abs(y-sue._lastY);
-		var dz=Math.sqrt(Math.pow(dx, 2) + Math.pow(dy, 2));
-		if(dz<1){return}
-		sue.uiPos(e);
+		if(dx*dx+dy*dy<1){return;}
+		if(sue._hasFollowUI){sue.uiPos(e,false);}
 		(config[sue.drawType[0]].ui.line.enable||editMode)?sue.ui_line(e):null;
 		if(dx<config.general.settings.minlength
 			&&dy<config.general.settings.minlength){
@@ -606,12 +560,6 @@ var sue={
 
 		//sue.selEle={};
 		sue.selEle.txt=window.getSelection().toString();
-		// fix firefox get selection frome textbox
-		if(browserType=="fx"){
-			if(e.target&&e.target.tagName&&(e.target.tagName.toLowerCase()=="textarea"||(e.target.tagName.toLowerCase()=="input"&&e.target.type.toLowerCase()=="text"))){
-				sue.selEle.txt=e.target.value.substring(e.target.selectionStart,e.target.selectionEnd);
-			}
-		}
 		sue.selEle.lnk=e.href||e.target.href;
 		sue.selEle.img=sue.selEle.img?sue.selEle.img:e.target.src;
 		sue.selEle.str=e.target.innerText;
@@ -630,18 +578,8 @@ var sue={
 			}
 		}
 
-		var ele=e.target;
-		var getParent=function(win){
-			console.log(win);
-			if(win.parent&&win.parent!=win){
-				return arguments.callee(win.parent);
-			}else{
-				return win
-			}
-		}
 		sue.window=window;
 		sue.document=document.documentElement;
-		sue.initHandle2();
 
 		//drag fn switch
 		if(sue.drawType[1]==("t"+type)&&!config[type].settings.txt){
@@ -653,10 +591,10 @@ var sue={
 		if(sue.drawType[1]==("i"+type)&&!config[type].settings.img){
 			sue.drawing=false;
 		}
+		if(!sue.drawing){return;}
+		if(type=="mges"){sue.bindMove();}
 
-		//sue.clearUI();
 		var _uiarray=["direct","tip","note","allaction"];
-		var _uiset=[];
 		for(var i=0;i<_uiarray.length;i++){
 			if(config[sue.drawType[0]].ui&&config[sue.drawType[0]].ui[_uiarray[i]].enable){
 				sue.UI(config[sue.drawType[0]].ui[_uiarray[i]].style);
@@ -669,10 +607,9 @@ var sue={
 		var y=e.clientY;
 		var dx=Math.abs(x-sue._lastX);
 		var dy=Math.abs(y-sue._lastY);
-		var dz=Math.sqrt(Math.pow(dx, 2) + Math.pow(dy, 2));
 
-		if(dz<1){return}
-		sue.uiPos(e)
+		if(dx*dx+dy*dy<1){return;}
+		if(sue._hasFollowUI){sue.uiPos(e,false);}
 		sue.drawType[0]!="sdrg"&&(config[sue.drawType[0]].ui.line.enable||editMode)?sue.ui_line(e):null;
 		if(dx<config.general.settings.minlength
 			&&dy<config.general.settings.minlength){
@@ -681,6 +618,7 @@ var sue={
 
 		var dir;
 		if(sue.drawType[0]=="sdrg"){
+			var dz=Math.sqrt(dx*dx+dy*dy);
 			var angle=180/(Math.PI/Math.acos(dy/dz));
 
 			if(angle<=22.5&&dx<dy&&y<sue._lastY){
@@ -708,7 +646,10 @@ var sue={
 		if(dir!=lastDir){
 			sue._dirArray+=dir;
 			//show direct
-			sue.drawType[0]!="sdrg"&&config[sue.drawType[0]].ui.direct.enable?sue.ui_direct(e):null;
+			if(sue.drawType[0]!="sdrg"&&config[sue.drawType[0]].ui.direct.enable){
+				sue.ui_direct(e);
+				sue.uiPos(e,true);
+			}
 			//get tip
 			sue.drawType[0]!="sdrg"&&(config[sue.drawType[0]].ui.tip.enable||config[sue.drawType[0]].ui.note.enable)?sue.sendDir(sue._dirArray,"gettip",e):null;
 		}
@@ -724,16 +665,15 @@ var sue={
 		sue._lastX=e.clientX;
 		sue._lastY=e.clientY;
 	},
+	_uiBoxes:{},
+	_hasFollowUI:false,
 	UI:function(style){
-		console.log(style)
-		var domui=sue.document.querySelector("div[data-suui=uibox][data-sustyle="+style+"]");
+		var domui=sue._uiBoxes[style];
 		if(!domui){
 			domui=document.createElement("div");
 			domui.dataset.suui="uibox";
 			domui.dataset.sustyle=style;
-			domui.style.cssText+=
-				"position:fixed;text-align:right;"
-				+"z-index:"+parseInt((new Date())/1000);
+			domui.style.cssText="position:fixed;text-align:right;z-index:"+parseInt((new Date())/1000)+";";
 			let objStyle={
 				"leftbottom":"left:0;bottom:0px;",
 				"lefttop":"left:0;top:0px;",
@@ -741,13 +681,15 @@ var sue={
 				"hover":"right:0px;bottom:0;",
 				"top":"top:0;",
 				"ui_bottom":"bottom:0"
-			}
-			domui.style.cssText+=objStyle[style];
-			sue.document.appendChild(domui)
+			};
+			if(objStyle[style]){domui.style.cssText+=objStyle[style];}
+			if(style==="follow"){sue._hasFollowUI=true;}
+			sue._uiBoxes[style]=domui;
+			sue.document.appendChild(domui);
 		}
 	},
 	ui_line:function(e){
-		if(!sue.document.querySelector("div[data-suui=line]")){
+		if(!sue.svgdiv){
 			var svgdiv=this.svgdiv= document.createElement("div");
 				svgdiv.dataset.suui="line";
 				svgdiv.style.cssText+="position:fixed;left:0;top:0;display:block;background:transparent;border:none;"+
@@ -782,7 +724,8 @@ var sue={
 	},
 	ui_direct:function(e){
 		if(!config[sue.drawType[0]].ui.direct.enable){return;}
-		var uidom=sue.document.querySelector("div[data-suui=uibox][data-sustyle="+config[sue.drawType[0]].ui.direct.style+"]");
+		var uidom=sue._uiBoxes[config[sue.drawType[0]].ui.direct.style];
+		if(!uidom){return;}
 		var ui_dir=uidom.querySelector("div[data-suui=dir]");
 		if(ui_dir){
 			var _img=document.createElement("img");
@@ -808,8 +751,8 @@ var sue={
 	},
 	ui_tip:function(confOBJ,e){
 		if(!config[sue.drawType[0]].ui.tip.enable){return;}
-		var uidom=sue.document.querySelector("div[data-suui=uibox][data-sustyle="+config[sue.drawType[0]].ui.tip.style+"]");
-		if(!uidom){return}
+		var uidom=sue._uiBoxes[config[sue.drawType[0]].ui.tip.style];
+		if(!uidom){return;}
 		var _dom=uidom?uidom.querySelector("div[data-suui=tip]"):null;
 		if(!_dom){
 			var _dom=document.createElement("div");
@@ -842,7 +785,8 @@ var sue={
 	},
 	ui_note:function(confOBJ,e){
 		if(!config[sue.drawType[0]].ui.note.enable){return;}
-		var uidom=sue.document.querySelector("div[data-suui=uibox][data-sustyle="+config[sue.drawType[0]].ui.note.style+"]");
+		var uidom=sue._uiBoxes[config[sue.drawType[0]].ui.note.style];
+		if(!uidom){return;}
 		var _dom=uidom.querySelector("div[data-suui=note]");
 		if(!_dom){
 		    _dom=document.createElement("div");
@@ -866,7 +810,8 @@ var sue={
 	},
 	ui_allaction:function(confOBJ,e){
 		if(!config[sue.drawType[0]].ui.allaction.enable){return;}
-		var uidom=sue.document.querySelector("div[data-suui=uibox][data-sustyle="+config[sue.drawType[0]].ui.allaction.style+"]");
+		var uidom=sue._uiBoxes[config[sue.drawType[0]].ui.allaction.style];
+		if(!uidom){return;}
 			
 		var _dom=uidom.querySelector("div[data-suui=allaction]");
 		if(!_dom){
@@ -923,55 +868,56 @@ var sue={
 			return "";
 		}
 	},
-	uiPos:function(e){
-		let domUIs=sue.document.querySelectorAll("div[data-suui=uibox]"),
-			i=0,domWidth,domHeight;
+	uiPos:function(e,recalcStatic){
 		e=e.targetTouches?e.targetTouches[0]:e;
-		for(i=0;i<domUIs.length;i++){
-			if(["center","top","ui_bottom","left","right"].contains(domUIs[i].dataset.sustyle)){
-				domWidth=window.getComputedStyle(domUIs[i]).width;
-				domWidth=domWidth.substr(0,domWidth.length-2);
-				domWidth=(window.innerWidth-domWidth)/2;
-				domHeight=window.getComputedStyle(domUIs[i]).height;
-				domHeight=domHeight.substr(0,domHeight.length-2);
-				domHeight=(window.innerHeight-domHeight)/2;
-			}
-			switch(domUIs[i].dataset.sustyle){
-				case"follow":
-					domUIs[i].style.cssText+="left:"+(e.clientX+10)+"px;"
-						+"top:"+(e.clientY+30)+"px"
-					break;
-				case"center":
-					console.log("center")
-					domUIs[i].style.cssText+="left:"+domWidth+"px;"
-						+"top:"+domHeight+"px;";
-					break;
-				case"top":
-					domUIs[i].style.cssText+="left:"+domWidth+"px;"
-						+"top:0";
-					break;
-				case"ui_bottom":
-					domUIs[i].style.cssText+="left:"+domWidth+"px;"
-						+"bottom:-1px;";
-					break;
-				case"left":
-					domUIs[i].style.cssText+="left:0px;"
-						+"top:"+domHeight+"px;";
-					break;
-				case"right":
-					domUIs[i].style.cssText+="right:0px;"
-						+"top:"+domHeight+"px;";
-					break;
+		var boxes=sue._uiBoxes;
+		for(var style in boxes){
+			var dom=boxes[style];
+			if(!dom){continue;}
+			if(style==="follow"){
+				dom.style.left=(e.clientX+10)+"px";
+				dom.style.top=(e.clientY+30)+"px";
+			}else if(recalcStatic){
+				var w=(window.innerWidth-dom.offsetWidth)/2;
+				var h=(window.innerHeight-dom.offsetHeight)/2;
+				switch(style){
+					case"center":
+						dom.style.left=w+"px";
+						dom.style.top=h+"px";
+						break;
+					case"top":
+						dom.style.left=w+"px";
+						dom.style.top="0px";
+						break;
+					case"ui_bottom":
+						dom.style.left=w+"px";
+						dom.style.bottom="-1px";
+						break;
+					case"left":
+						dom.style.left="0px";
+						dom.style.top=h+"px";
+						break;
+					case"right":
+						dom.style.right="0px";
+						dom.style.top=h+"px";
+						break;
+				}
 			}
 		}
 	},
 	clearUI:function(){
-		if(!sue.document){return;}
-		sue.document.querySelector("div[data-suui=line]")?sue.document.querySelector("div[data-suui=line]").remove():null;
-		var doms=sue.document.querySelectorAll("div[data-suui=uibox]");
-		for(var i=0;i<doms.length;i++){
-			if(doms[i]){doms[i].remove()}
+		sue.unbindMove();
+		if(sue.svgdiv){
+			sue.svgdiv.remove();
+			sue.svgdiv=null;
+			sue.svgtag=null;
+			sue.polyline=null;
 		}
+		for(var style in sue._uiBoxes){
+			if(sue._uiBoxes[style]){sue._uiBoxes[style].remove();}
+		}
+		sue._uiBoxes={};
+		sue._hasFollowUI=false;
 		sue.drawing=false;
 	},
 	stopMges:function(e){
@@ -1005,6 +951,7 @@ var sue={
 	sendDir:function(dir,dirType,e){
 		var returnValue;
 		chrome.runtime.sendMessage(extID,{type:dirType,direct:dir,drawType:sue.drawType,selEle:sue.selEle},function(response){
+			if(chrome.runtime.lastError){return false;}
   			returnValue=response;
   			sue.getedConf=returnValue;
   			if(!response){return false;}
@@ -1013,73 +960,9 @@ var sue={
   					sue.ui_tip(response,e);
   					sue.ui_note(response,e);
   					sue.ui_allaction(response,e);
-  					sue.uiPos(e);
+  					sue.uiPos(e,true);
   					break;
   				case"action":
-
-
-
-					/*function blob2canvas(blob){
-						console.log(blob)
-					    var img = new Image;
-					    var c = document.createElement("canvas");
-					    var ctx = c.getContext('2d');
-					    img.src = URL.createObjectURL(blob);
-					    console.log(img)
-					    img.onload = function () {
-					        ctx.drawImage(img,0,0);
-					    }
-						return new Promise(resolve => {
-							img.onload = function () {
-							  c.width = this.naturalWidth;
-							  c.height = this.naturalHeight;
-							  ctx.drawImage(this, 0, 0);
-							  c.toBlob((blob) => {
-							    // here the image is a blob
-							    resolve(blob)
-							  }, "image/png", 0.75);
-							};
-						})
-					}
-
-
-					var port = chrome.runtime.connect({name: "copyimg"});
-					port.postMessage({type:"copyimg",url:"https://scpic.chinaz.net/files/pic/pic9/202201/apic37788.jpg"});
-					port.onMessage.addListener(function(msg) {
-						console.log(msg)
-						async function copyImage(imageURL){
-							var _img=await fetch(imageURL);
-								_img=await _img.blob(_img);
-							var _blob = await blob2canvas(_img);
-							const item = new ClipboardItem({ "image/png": _blob });
-							navigator.clipboard.write([item]);
-						}
-						function blob2canvas(blob){
-							console.log(blob)
-							var img = new Image;
-							var c = document.createElement("canvas");
-							var ctx = c.getContext('2d');
-							img.src = URL.createObjectURL(blob);
-							console.log(img)
-							img.onload = function () {
-								ctx.drawImage(img,0,0);
-							}
-							return new Promise(resolve => {
-								img.onload = function () {
-									c.width = this.naturalWidth;
-									c.height = this.naturalHeight;
-									ctx.drawImage(this, 0, 0);
-									c.toBlob((blob) => {
-										resolve(blob)
-									}, "image/png", 0.75);
-								};
-							})
-						}
-						copyImage(msg);
-
-					});*/
-
-
   					break;
   			}
 		});
@@ -1099,12 +982,6 @@ chrome.runtime.onMessage.addListener(function(message,sender,sendResponse) {
 	if(message.type=="icon"||message.type=="pop"){//icon action
 		sue.selEle={};
 		sue.selEle.txt=window.getSelection().toString();
-		// fix firefox get selection frome textbox
-		if(browserType=="fx"){
-			if(e.target.tagName.toLowerCase=="textarea"||(e.target.tagName.toLowerCase=="input"&&e.target.type=="text")){
-				sue.selEle.txt=e.target.value.substring(e.target.selectionStart,e.target.selectionEnd);
-			}
-		}
 		console.log(sue.selEle)
 		sendResponse({type:"action_"+message.type,selEle:sue.selEle});
 	}
@@ -1126,10 +1003,9 @@ chrome.runtime.onMessage.addListener(function(message,sender,sendResponse) {
 	}
 });
 chrome.runtime.sendMessage(extID,{type:"evt_getconf"},function(response){
-	if(response){
-		config=response.config;
-		devMode=response.devMode;
-		sue.cons.os=response.os;
-		sue.init();
-	}
+	if(chrome.runtime.lastError||!response){return;}
+	config=response.config;
+	devMode=response.devMode;
+	sue.cons.os=response.os;
+	sue.init();
 });
