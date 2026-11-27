@@ -13,7 +13,7 @@ var sup={
 		switch(e.type){
 			case"click":
 				if(e.target.dataset.menu=="options"){
-					chrome.tabs.create({url:"../html/options.html"},function(tabs){
+					chrome.tabs.create({url:chrome.runtime.getURL("html/options.html")},function(tabs){
 						window.close();
 					});
 				}
@@ -24,16 +24,14 @@ var sup={
 					sup.action(e.target.parentNode.querySelector("select").value);
 				}
 				if(e.target.dataset.menu=="about"){
-					// chrome.storage.local.get(function(items){
-					// 	items.showabout=true;
-					// 	chrome.storage.local.set(items,function(){
-					// 		chrome.tabs.create({url:"../html/options.html"});
-					// 		window.close();
-					// 	})
-					// })
-					localStorage.setItem("showabout","true");
-					chrome.tabs.create({url:"../html/options.html"},function(tabs){
-						window.close();
+					chrome.storage.local.get(["_su_meta"],function(items){
+						var meta=(items&&items._su_meta&&typeof items._su_meta==="object")?items._su_meta:{};
+						meta.showabout="true";
+						chrome.storage.local.set({_su_meta:meta},function(){
+							chrome.tabs.create({url:chrome.runtime.getURL("html/options.html")},function(tabs){
+								window.close();
+							});
+						});
 					});
 				}
 				//window.close();

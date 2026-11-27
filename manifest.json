@@ -1,6 +1,6 @@
 {
-	"manifest_version": 2,
-	"minimum_chrome_version": "22",
+	"manifest_version": 3,
+	"minimum_chrome_version": "109",
 	"name": "__MSG_ext_name__",
 	"short_name": "smartUpNext",
 	"version": "1.0.0",
@@ -13,12 +13,7 @@
 		"128": "icon.png"
 	},
 	"background": {
-		"scripts": [
-			"js/purify.js",
-			"js/gbk.js",
-			"js/background.js"
-		],
-		"persistent": true
+		"service_worker": "sw.js"
 	},
 	"content_scripts": [
 		{
@@ -33,7 +28,7 @@
 			"match_about_blank": true
 		}
 	],
-	"browser_action": {
+	"action": {
 		"default_icon": {
 			"19": "icon.png",
 			"38": "icon.png"
@@ -46,17 +41,29 @@
 		"page": "html/options.html"
 	},
 	"web_accessible_resources": [
-		"image/*",
-		"icon.png"
+		{
+			"resources": [
+				"image/*",
+				"icon.png"
+			],
+			"matches": [
+				"<all_urls>"
+			]
+		}
+	],
+	"host_permissions": [
+		"<all_urls>"
 	],
 	"permissions": [
 		"tabs",
-		"<all_urls>",
 		"sessions",
 		"notifications",
 		"storage",
 		"contextMenus",
-		"tts"
+		"tts",
+		"scripting",
+		"offscreen",
+		"alarms"
 	],
 	"optional_permissions": [
 		"downloads",

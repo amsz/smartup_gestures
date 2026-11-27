@@ -668,7 +668,7 @@ var suo={
 			_li.appendChild(_title);
 			var _direct=suo.domCreate2("span",null,null,"background-color:#d0d9ff; display:inline-block; border-radius:20px;padding:4px 8px 2px 8px;");
 			for(var j=0;j<confOBJ[i].direct.length;j++){
-				var _img=suo.domCreate2("img",{setName:["className","src"],setValue:["item_edit",chrome.extension.getURL("")+"image/"+"direct.png"]},null,"height:24px;"+suo.directimg(confOBJ[i].direct[j]));
+				var _img=suo.domCreate2("img",{setName:["className","src"],setValue:["item_edit",chrome.runtime.getURL("image/direct.png")]},null,"height:24px;"+suo.directimg(confOBJ[i].direct[j]));
 				_direct.appendChild(_img);
 			}
 			_li.appendChild(_direct);
@@ -680,9 +680,9 @@ var suo={
 	},
 	initPop:function(){
 		if(config.general.fnswitch.fnicon){
-			chrome.browserAction.setPopup({popup:""});
+			chrome.action.setPopup({popup:""});
 		}else{
-			chrome.browserAction.setPopup({popup:"../html/popup.html"});
+			chrome.action.setPopup({popup:"html/popup.html"});
 		}
 	},
 	initI18n:function(){
@@ -1718,7 +1718,7 @@ var suo={
 				var liName=suo.domCreate2("span",{setName:["className"],setValue:["item_name item_edit"]},null,"width:160px;",{setName:["confid","actiontype"],setValue:[i,actionType]},(confOBJ[i].mydes&&confOBJ[i].mydes.type&&confOBJ[i].mydes.value)?confOBJ[i].mydes.value:suo.getI18n(confOBJ[i].name));
 				var liDirbox=suo.domCreate2("span",{setName:["className"],setValue:["item_sdrgdir item_edit"]}); 
 				var liimg=suo.domCreate2("span",{setName:["className"],setValue:["item_edit"]});
-					liimg.style.cssText+="background:url("+chrome.extension.getURL("")+"image/"+"direct.png"+") #d0d9ff center no-repeat;color:#d0d9ff;display:inline-block;width:40px;height:40px;"+suo.directimg(confOBJ[i].direct);
+					liimg.style.cssText+="background:url("+chrome.runtime.getURL("image/direct.png")+") #d0d9ff center no-repeat;color:#d0d9ff;display:inline-block;width:40px;height:40px;"+suo.directimg(confOBJ[i].direct);
 					liDirbox.appendChild(liimg);
 				liOBJ.appendChild(liName);
 				liOBJ.appendChild(liDirbox);
@@ -3007,11 +3007,16 @@ var suo={
 						alert(suo.getI18n("msg_importver"));
 						return;
 					}
-					localStorage.setItem("sync",importedConfig.general.sync.autosync.toString());
-					config={};
-					config=importedConfig;
-					suo.saveConf2();
-					window.setTimeout(function(){window.location.reload();},1000);
+					chrome.storage.local.get(["_su_meta"],function(items){
+						var meta=(items&&items._su_meta&&typeof items._su_meta==="object")?items._su_meta:{};
+						meta.sync=importedConfig.general.sync.autosync.toString();
+						chrome.storage.local.set({_su_meta:meta},function(){
+							config={};
+							config=importedConfig;
+							suo.saveConf2();
+							window.setTimeout(function(){window.location.reload();},1000);
+						});
+					});
 				}	
 			}
 			catch(error){
@@ -3096,18 +3101,27 @@ var suo={
 		}
 		suo.setTheme();
 		suo.initLog();
-		//show log
-		if(localStorage.getItem("showlog")=="true"){
-			suo.clickMenuDiv(document.querySelector("div[data-confobj='about']"));
-			suo.clickMenuLI(document.querySelector("li[data-id0='13'][data-id1='0']"));
-			localStorage.removeItem("showlog");
-		}
-		//show about
-		if(localStorage.getItem("showabout")){
+		chrome.storage.local.get(["_su_meta"],function(items){
+			var meta=(items&&items._su_meta&&typeof items._su_meta==="object")?items._su_meta:{};
+			var metaChanged=false;
+			//show log
+			if(meta.showlog=="true"){
 				suo.clickMenuDiv(document.querySelector("div[data-confobj='about']"));
 				suo.clickMenuLI(document.querySelector("li[data-id0='13'][data-id1='0']"));
-				localStorage.removeItem("showabout");
-		}
+				delete meta.showlog;
+				metaChanged=true;
+			}
+			//show about
+			if(meta.showabout){
+				suo.clickMenuDiv(document.querySelector("div[data-confobj='about']"));
+				suo.clickMenuLI(document.querySelector("li[data-id0='13'][data-id1='0']"));
+				delete meta.showabout;
+				metaChanged=true;
+			}
+			if(metaChanged){
+				chrome.storage.local.set({_su_meta:meta});
+			}
+		});
 		//init webstore url
 		if(browserType=="cr"){
 			if(devMode){

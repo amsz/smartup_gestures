@@ -44,6 +44,156 @@ if(browserType!="cr"){
 
 if(!devMode){console.log=function(){return;}}
 
+var swMeta={};
+var configReady=false;
+var configReadyPromise=null;
+var creatingOffscreen=null;
+var initCTMQueue=Promise.resolve();
+var autoreloadTimers={};
+
+function getMeta(key){
+	return Object.prototype.hasOwnProperty.call(swMeta,key)?swMeta[key]:null;
+}
+function setMeta(key,val){
+	swMeta[key]=String(val);
+	if(chrome.storage&&chrome.storage.local){
+		chrome.storage.local.set({_su_meta:swMeta},function(){void chrome.runtime.lastError;});
+	}
+}
+function removeMeta(key){
+	delete swMeta[key];
+	if(chrome.storage&&chrome.storage.local){
+		chrome.storage.local.set({_su_meta:swMeta},function(){void chrome.runtime.lastError;});
+	}
+}
+function safeSendRuntimeMessage(msg){
+	try{
+		chrome.runtime.sendMessage(msg,function(){void chrome.runtime.lastError;});
+	}catch(e){}
+}
+function saveSessionState(key,val){
+	if(chrome.storage&&chrome.storage.session){
+		var obj={};
+		obj[key]=val;
+		chrome.storage.session.set(obj,function(){void chrome.runtime.lastError;});
+	}
+}
+async function blobToDataUrl(blob){
+	var buffer=await blob.arrayBuffer();
+	var bytes=new Uint8Array(buffer);
+	var binary="";
+	var chunk=0x8000;
+	for(var i=0;i<bytes.length;i+=chunk){
+		binary+=String.fromCharCode.apply(null,bytes.subarray(i,i+chunk));
+	}
+	return "data:"+(blob.type||"application/octet-stream")+";base64,"+btoa(binary);
+}
+function execScript(tabId,opts){
+	if(!tabId&&tabId!==0){return Promise.resolve();}
+	if(!(chrome.scripting&&chrome.scripting.executeScript)){return Promise.resolve();}
+	var target={tabId:tabId};
+	if(opts.allFrames){target.allFrames=true;}
+	var injection={target:target};
+	if(opts.files){injection.files=opts.files;}
+	if(opts.func){injection.func=opts.func;}
+	if(opts.args){injection.args=opts.args;}
+	if(opts.world){injection.world=opts.world;}
+	return Promise.resolve(chrome.scripting.executeScript(injection)).catch(function(){});
+}
+async function ensureOffscreenDocument(){
+	var offscreenUrl=chrome.runtime.getURL("html/offscreen.html");
+	if(chrome.runtime.getContexts){
+		var contexts=await chrome.runtime.getContexts({
+			contextTypes:["OFFSCREEN_DOCUMENT"],
+			documentUrls:[offscreenUrl]
+		});
+		if(contexts&&contexts.length>0){return;}
+	}else if(typeof clients!=="undefined"&&clients.matchAll){
+		var matched=await clients.matchAll();
+		for(var i=0;i<matched.length;i++){
+			if(matched[i].url===offscreenUrl){return;}
+		}
+	}
+	if(creatingOffscreen){
+		await creatingOffscreen;
+		return;
+	}
+	creatingOffscreen=chrome.offscreen.createDocument({
+		url:"html/offscreen.html",
+		reasons:["CLIPBOARD","DOM_PARSER"],
+		justification:"Clipboard operations and XML/HTML parsing for smartUp actions"
+	});
+	try{
+		await creatingOffscreen;
+	}finally{
+		creatingOffscreen=null;
+	}
+}
+async function sendToOffscreen(payload){
+	await ensureOffscreenDocument();
+	var msg=Object.assign({},payload,{target:"offscreen"});
+	return new Promise(function(resolve,reject){
+		chrome.runtime.sendMessage(msg,function(resp){
+			if(chrome.runtime.lastError){
+				reject(new Error(chrome.runtime.lastError.message));
+				return;
+			}
+			resolve(resp);
+		});
+	});
+}
+async function clipboardWrite(text){
+	try{
+		await sendToOffscreen({action:"clipboardWrite",text:text});
+	}catch(e){
+		console.log(e);
+	}
+}
+async function clipboardRead(){
+	try{
+		var resp=await sendToOffscreen({action:"clipboardRead"});
+		return resp&&resp.ok?(resp.text||""):"";
+	}catch(e){
+		console.log(e);
+		return "";
+	}
+}
+function ensureReady(){
+	if(configReady&&config){return Promise.resolve();}
+	if(configReadyPromise){return configReadyPromise;}
+	configReadyPromise=new Promise(function(resolve){
+		chrome.storage.local.get(["_su_meta"],function(localItems){
+			void chrome.runtime.lastError;
+			if(localItems&&localItems._su_meta&&typeof localItems._su_meta==="object"){
+				swMeta=localItems._su_meta;
+			}
+			var finishLoad=function(){
+				loadConfig(false,null,function(){
+					configReady=true;
+					resolve();
+				});
+			};
+			if(chrome.storage&&chrome.storage.session){
+				chrome.storage.session.get(["_su_pretab","_su_autoreload","_su_permissions","_su_scroll","_su_zoom","_su_next"],function(sess){
+					void chrome.runtime.lastError;
+					if(sess){
+						if(Array.isArray(sess._su_pretab)){sub.cons.pretab=sess._su_pretab;}
+						if(sess._su_autoreload&&typeof sess._su_autoreload==="object"){sub.cons.autoreload=sess._su_autoreload;}
+						if(sess._su_permissions&&typeof sess._su_permissions==="object"){sub.cons.permissions=sess._su_permissions;}
+						if(sess._su_scroll&&typeof sess._su_scroll==="object"){sub.cons.scroll=sess._su_scroll;}
+						if(sess._su_zoom!==undefined){sub.cons.zoom=sess._su_zoom;}
+						if(sess._su_next&&typeof sess._su_next==="object"){sub.cons.next=sess._su_next;}
+					}
+					finishLoad();
+				});
+			}else{
+				finishLoad();
+			}
+		});
+	});
+	return configReadyPromise;
+}
+
 var getDefault={
 	i18n:function(str){
 		var _i18n=chrome.i18n.getMessage(str);
@@ -838,10 +988,11 @@ let loadLocalConfig=function(){
 		localConfig=items.local;
 	})
 }
-let loadConfig=function(noInit,type){
+let loadConfig=function(noInit,type,callback){
 	function needInit(){
 		//if(!config.version){config.version=37;}
 		sub.init();
+		if(typeof callback==="function"){callback();}
 		return;
 		if(noInit){
 
@@ -851,14 +1002,14 @@ let loadConfig=function(noInit,type){
 	}
 	if(!type){
 		if(chrome.storage.sync){
-			if(localStorage.getItem("sync")==null){
-				localStorage.setItem("sync","true");
+			if(getMeta("sync")==null){
+				setMeta("sync","true");
 				type="sync";
 			}else{
-				type=localStorage.getItem("sync")=="true"?"sync":"local";
+				type=getMeta("sync")=="true"?"sync":"local";
 			}
 		}else{
-			localStorage.setItem("sync","false");
+			setMeta("sync","false");
 			type="local";
 		}
 	}
@@ -931,7 +1082,7 @@ var sub={
 		fullstate:null,
 		per_write:false,
 		scroll:{},
-		crversion:(window.navigator.userAgent.substr(window.navigator.userAgent.indexOf("Chrome")+7,100).substr(0,window.navigator.userAgent.substr(window.navigator.userAgent.indexOf("Chrome")+7,100).indexOf(" "))),
+		crversion:((navigator.userAgent.match(/Chrome\/([^\s]+)/)||[])[1]||""),
 		permissions:{},
 		os:"win"
 	},
@@ -941,9 +1092,9 @@ var sub={
 			browser.browserSettings.contextMenuShowEvent.set({value:"mouseup"});
 			config.general.linux.cancelmenu=false;
 			sub.saveConf();
-		}else if(browserType=="fx"&&(localStorage.getItem("flag_mouseup")==null)&&(sub.cons.os=="linux"||sub.cons.os=="mac")){
+		}else if(browserType=="fx"&&(getMeta("flag_mouseup")==null)&&(sub.cons.os=="linux"||sub.cons.os=="mac")){
 			sub.checkPermission(["browserSettings"],null,null,sub.getI18n("perdes_browsersettings"));
-			localStorage.setItem("flag_mouseup","true");
+			setMeta("flag_mouseup","true");
 		}
 	},
 	init:function(){
@@ -954,17 +1105,16 @@ var sub={
 		(config.general.fnswitch.fnctm&&chrome.contextMenus)?sub.initCTM():null;
 	},
 	initEvent:function(){
-		for(let i=0;config.mges&&config.mges.actions&&i<config.mges.actions.length;i++){
-			if(config.mges.actions[i].name=="pretab"&&!chrome.tabs.onActivated.hasListeners()){
-				chrome.tabs.onActivated.addListener(sub.handleEvent.onTabsActivated);
-				break;
-			}
-		}
+		// Top-level chrome.tabs.onActivated listener handles pretab tracking in MV3
 	},
 	handleEvent:{
 		onTabsActivated:function(info){
 			console.log("s")
 			sub.cons.pretab.unshift(info);
+			if(sub.cons.pretab.length>50){
+				sub.cons.pretab.length=50;
+			}
+			saveSessionState("_su_pretab",sub.cons.pretab);
 		},
 		onTabsRemoved:function(info){
 
@@ -972,52 +1122,63 @@ var sub={
 	},
 	initIcon:function(){
 		if(config.general.fnswitch.fnicon){
-			chrome.browserAction.setPopup({popup:""});
+			chrome.action.setPopup({popup:""});
 			if(config.icon.settings.tip){
-				chrome.browserAction.setTitle({title:config.icon.actions[0].mydes&&config.icon.actions[0].mydes.type&&config.icon.actions[0].mydes.value?config.icon.actions[0].mydes.value:sub.getI18n(config.icon.actions[0].name)});
+				chrome.action.setTitle({title:config.icon.actions[0].mydes&&config.icon.actions[0].mydes.type&&config.icon.actions[0].mydes.value?config.icon.actions[0].mydes.value:sub.getI18n(config.icon.actions[0].name)});
 			}
 		}else{
-			chrome.browserAction.setPopup({popup:"../html/popup.html"});
-			chrome.browserAction.setTitle({title:sub.getI18n("ext_name")});
+			chrome.action.setPopup({popup:"html/popup.html"});
+			chrome.action.setTitle({title:sub.getI18n("ext_name")});
 		}
 	},
 	initCTM:function(){
-		chrome.contextMenus.removeAll(function(){
-			if(!config.general.fnswitch.fnctm){return;}
-			sub.ctm={actions:[],fn:[],menuDisable:"",menuOpt:""};
-			for(var i=0;i<config.ctm.actions.length;i++){
-				var menuId=chrome.contextMenus.create({contexts:["all"],title:((config.ctm.actions[i].mydes&&config.ctm.actions[i].mydes.type)?config.ctm.actions[i].mydes.value:sub.getI18n(config.ctm.actions[i].name))}, function(){});
-				sub.ctm.actions.push({id:i,menuId:menuId});
-			}
-			if(config.ctm.settings.fnswitch){
-				chrome.contextMenus.create({contexts:["all"],type:"separator"}, function(){});
-				var fnArray=["mges","sdrg","drg","rges","wges","pop","icon","ctm"];
-				for(var i=0;i<fnArray.length;i++){
-					var menuId=chrome.contextMenus.create({contexts:["all"],title:sub.getI18n(fnArray[i]),type:"checkbox",checked:config.general.fnswitch["fn"+fnArray[i]],enabled:(fnArray[i]=="ctm"?false:true)}, function(){});
-					sub.ctm.fn.push({id:i,fnName:"fn"+fnArray[i],menuId:menuId});
-				}				
-			}
-			if(config.ctm.settings.homepage){
-				chrome.contextMenus.create({contexts:["all"],type:"separator"}, function(){});
-				sub.ctm.menuHomepage=chrome.contextMenus.create({contexts:["all"],title:sub.getI18n("homepage_ctm")}, function(){});
-			}
-			if(config.ctm.settings.disable||config.ctm.settings.opt){
-				chrome.contextMenus.create({contexts:["all"],type:"separator"}, function(){});
-			}
-			if(config.ctm.settings.disable){
-				sub.ctm.menuDisable=chrome.contextMenus.create({contexts:["all"],title:sub.getI18n("ctm_disable"),type:"checkbox"}, function(){});
-			}
-			if(config.ctm.settings.opt){
-				sub.ctm.menuOpt=chrome.contextMenus.create({contexts:["all"],title:sub.getI18n("ctm_opt")}, function(){});
-			}
-		})
+		initCTMQueue=initCTMQueue.then(function(){
+			return new Promise(function(resolve){
+				chrome.contextMenus.removeAll(function(){
+					void chrome.runtime.lastError;
+					if(!config.general.fnswitch.fnctm){resolve();return;}
+					sub.ctm={actions:[],fn:[],menuDisable:"su_ctm_disable",menuOpt:"su_ctm_opt",menuHomepage:"su_ctm_homepage"};
+					var ctmCb=function(){void chrome.runtime.lastError;};
+					for(var i=0;i<config.ctm.actions.length;i++){
+						var actId="su_ctm_act_"+i;
+						chrome.contextMenus.create({id:actId,contexts:["all"],title:((config.ctm.actions[i].mydes&&config.ctm.actions[i].mydes.type)?config.ctm.actions[i].mydes.value:sub.getI18n(config.ctm.actions[i].name))}, ctmCb);
+						sub.ctm.actions.push({id:i,menuId:actId});
+					}
+					if(config.ctm.settings.fnswitch){
+						chrome.contextMenus.create({id:"su_ctm_sep_1",contexts:["all"],type:"separator"}, ctmCb);
+						var fnArray=["mges","sdrg","drg","rges","wges","pop","icon","ctm"];
+						for(var i=0;i<fnArray.length;i++){
+							var fnMenuId="su_ctm_fn_"+fnArray[i];
+							chrome.contextMenus.create({id:fnMenuId,contexts:["all"],title:sub.getI18n(fnArray[i]),type:"checkbox",checked:config.general.fnswitch["fn"+fnArray[i]],enabled:(fnArray[i]=="ctm"?false:true)}, ctmCb);
+							sub.ctm.fn.push({id:i,fnName:"fn"+fnArray[i],menuId:fnMenuId});
+						}				
+					}
+					if(config.ctm.settings.homepage){
+						chrome.contextMenus.create({id:"su_ctm_sep_2",contexts:["all"],type:"separator"}, ctmCb);
+						chrome.contextMenus.create({id:"su_ctm_homepage",contexts:["all"],title:sub.getI18n("homepage_ctm")}, ctmCb);
+					}
+					if(config.ctm.settings.disable||config.ctm.settings.opt){
+						chrome.contextMenus.create({id:"su_ctm_sep_3",contexts:["all"],type:"separator"}, ctmCb);
+					}
+					if(config.ctm.settings.disable){
+						chrome.contextMenus.create({id:"su_ctm_disable",contexts:["all"],title:sub.getI18n("ctm_disable"),type:"checkbox"}, ctmCb);
+					}
+					if(config.ctm.settings.opt){
+						chrome.contextMenus.create({id:"su_ctm_opt",contexts:["all"],title:sub.getI18n("ctm_opt")}, ctmCb);
+					}
+					resolve();
+				});
+			});
+		});
 	},
 	CTMclick:function(info,tab){
 		console.log(info);
 		console.log(tab);
-		for(var i=0;i<sub.ctm.actions.length;i++){
-			if(info.menuItemId==sub.ctm.actions[i].menuId){
-				var theConf=config.ctm.actions[sub.ctm.actions[i].id];
+		var menuId=String(info.menuItemId);
+		if(menuId.indexOf("su_ctm_act_")===0){
+			var actIdx=parseInt(menuId.substr("su_ctm_act_".length),10);
+			var theConf=config.ctm.actions[actIdx];
+			if(theConf){
 				sub.theConf=theConf;
 				var selObj={
 						lnk:info.linkUrl||"",
@@ -1028,37 +1189,35 @@ var sub={
 				console.log(selObj)
 				sub.message={type:"action_ctm",selEle:selObj}
 				sub.initCurrent(null,sub.theConf);
-				break;
 			}
+			return;
 		}
-		for(var i=0;i<sub.ctm.fn.length;i++){
-			if(info.menuItemId==sub.ctm.fn[i].menuId){
-				var fnName=sub.ctm.fn[i].fnName;
-				if(info.checked){
-					config.general.fnswitch[fnName]=true;
-					if(fnName=="fndrg"){
-						config.general.fnswitch.fnsdrg=false;
-					}
-					if(fnName=="fnsdrg"){
-						config.general.fnswitch.fndrg=false;
-					}
-					if(fnName=="fnpop"){
-						config.general.fnswitch.fnicon=false;
-					}
-					if(fnName=="fnicon"){
-						config.general.fnswitch.fnpop=false;
-					}
-				}else{
-					config.general.fnswitch[fnName]=false;
+		if(menuId.indexOf("su_ctm_fn_")===0){
+			var fnName="fn"+menuId.substr("su_ctm_fn_".length);
+			if(info.checked){
+				config.general.fnswitch[fnName]=true;
+				if(fnName=="fndrg"){
+					config.general.fnswitch.fnsdrg=false;
 				}
-				sub.saveConf();
-				break;
+				if(fnName=="fnsdrg"){
+					config.general.fnswitch.fndrg=false;
+				}
+				if(fnName=="fnpop"){
+					config.general.fnswitch.fnicon=false;
+				}
+				if(fnName=="fnicon"){
+					config.general.fnswitch.fnpop=false;
+				}
+			}else{
+				config.general.fnswitch[fnName]=false;
 			}
+			sub.saveConf();
+			return;
 		}
-		if(info.menuItemId==sub.ctm.menuOpt){
+		if(menuId==="su_ctm_opt"){
 			sub.action.optionspage();
 		}
-		if(info.menuItemId==sub.ctm.menuHomepage){
+		if(menuId==="su_ctm_homepage"){
 			chrome.tabs.query({highlighted:true,currentWindow:true},function(tabs){
 				var theFunction=function(){
 					var _appname="homepage";
@@ -1066,10 +1225,24 @@ var sub={
 					chrome.topSites.get(function(sites){
 						let _obj={};
 							_obj.sites=sites;
-							_obj.listId=localStorage.getItem("homepageListId");
+							_obj.listId=getMeta("homepageListId");
 							_obj.ctm=tab;
 						sub.cons[_appname]=_obj;
-						chrome.tabs.executeScript({code:'chrome.runtime.sendMessage({type:"apps_test",apptype:"'+_appname+'",value:sue.apps.enable,ctm:true,appjs:appType["'+_appname+'"]},function(response){console.log(response)})',runAt:"document_start"});
+						var t=tabs[0];
+						if(t&&sub.isInjectable(t.url)){
+							execScript(t.id,{
+								func:function(appname){
+									chrome.runtime.sendMessage({
+										type:"apps_test",
+										apptype:appname,
+										value:typeof sue!=="undefined"&&sue.apps?sue.apps.enable:undefined,
+										ctm:true,
+										appjs:typeof appType!=="undefined"?appType[appname]:undefined
+									},function(response){console.log(response);});
+								},
+								args:[_appname]
+							});
+						}
 					});
 				}
 				var thepers=["topSites"];
@@ -1104,6 +1277,9 @@ var sub={
 			}
 		}
 		return _data;
+	},
+	isInjectable:function(url){
+		return !!(url&&(url.indexOf("http://")==0||url.indexOf("https://")==0||url.indexOf("file://")==0));
 	},
 	getId:function(value){
 		var theId=[];
@@ -1285,7 +1461,22 @@ var sub={
 	insertTest:function(appname){
 		//console.log("appname")
 		//chrome.tabs.sendMessage(curTab.id,{type:"apptype",apptype:appname},function(response){});
-		chrome.tabs.executeScript({code:'chrome.runtime.sendMessage({type:"apps_test",apptype:"'+appname+'",value:sue.apps.enable,appjs:appType["'+appname+'"]},function(response){console.log(response)})',runAt:"document_start"});	
+		chrome.tabs.query({active:true,currentWindow:true},function(tabs){
+			var t=tabs[0];
+			if(t&&sub.isInjectable(t.url)){
+				execScript(t.id,{
+					func:function(name){
+						chrome.runtime.sendMessage({
+							type:"apps_test",
+							apptype:name,
+							value:typeof sue!=="undefined"&&sue.apps?sue.apps.enable:undefined,
+							appjs:typeof appType!=="undefined"?appType[name]:undefined
+						},function(response){console.log(response);});
+					},
+					args:[appname]
+				});
+			}
+		});
 	},
 	checkPermission:function(thepers,theorgs,theFunction,msg){
 		console.log(thepers+"/"+theorgs+"/"+theFunction+"/"+msg)
@@ -1305,7 +1496,8 @@ var sub={
 				orgs:theorgs
 			}
 			msg?sub.cons.permissions.msg=msg:null;
-			chrome.windows.create({url:"../html/getpermissions.html",/*focused:true,*/type:"popup",width:800,height:500})
+			saveSessionState("_su_permissions",sub.cons.permissions);
+			chrome.windows.create({url:chrome.runtime.getURL("html/getpermissions.html"),/*focused:true,*/type:"popup",width:800,height:500})
 			return;
 		}
 		var checkPers=function(result){
@@ -1319,11 +1511,11 @@ var sub={
 	setIcon:function(status,tabId,changeInfo,tab){
 		switch(status){
 			case"normal":
-				//chrome.browserAction.setIcon({tabId:tab.id,path:"../image/icon_bar.png"});
+				//chrome.action.setIcon({tabId:tab.id,path:"/image/icon_bar.png"});
 				break;
 			case"warning":
-				chrome.browserAction.setIcon({tabId:tab.id,path:"../image/icon_warning.png"});
-				chrome.browserAction.setTitle({tabId:tab.id,title:sub.getI18n("icon_tip")});
+				chrome.action.setIcon({tabId:tab.id,path:"/image/icon_warning.png"},function(){void chrome.runtime.lastError;});
+				chrome.action.setTitle({tabId:tab.id,title:sub.getI18n("icon_tip")},function(){void chrome.runtime.lastError;});
 				break;
 		}
 		//chrome.pageAction.show(tabId);
@@ -1366,17 +1558,24 @@ var sub={
 		},
 		//group nav
 		back:function(){//chk
-			chrome.tabs.executeScript({code:"window.history.go(-1)",runAt:"document_start"},function(){})
+			if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
+				execScript(sub.curTab.id,{func:function(){window.history.go(-1);}});
+			}
 		},
 		forward:function(){//chk
-			chrome.tabs.executeScript({code:"window.history.go(+1)",runAt:"document_start"},function(){})
+			if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
+				execScript(sub.curTab.id,{func:function(){window.history.go(1);}});
+			}
 		},
 		scroll:function(){
 			var _effect=sub.getConfValue("checks","n_effect"),
 				_scroll=sub.getConfValue("selects","n_scroll").substr(2);
 			sub.cons.scroll.effect=_effect;
 			sub.cons.scroll.type=_scroll;//scrolltype;//sub.theConf.name;
-			chrome.tabs.executeScript({file:"js/inject/scroll.js",runAt:"document_start",allFrames:true},function(){})
+			saveSessionState("_su_scroll",sub.cons.scroll);
+			if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
+				execScript(sub.curTab.id,{files:["js/inject/scroll.js"],allFrames:true});
+			}
 		},
 		reload:function(){//chk
 			var ids=sub.getId(sub.getConfValue("selects","n_tab"));
@@ -1384,7 +1583,7 @@ var sub={
 			//fix edge
 			if(!chrome.tabs.reload){
 				for(var i=0;ids&&i<ids.length;i++){
-					chrome.tabs.executeScript(ids[i],{code:"location.reload();"});
+					execScript(ids[i],{func:function(){location.reload();}});
 				}
 			}
 			for(var i=0;ids&&i<ids.length;i++){
@@ -1394,21 +1593,33 @@ var sub={
 		stop:function(){//chk
 			var ids=sub.getId(sub.getConfValue("selects","n_tab"));
 			for(var i=0;ids&&i<ids.length;i++){
-				chrome.tabs.executeScript(ids[i],{code:"window.stop()",runAt:"document_start"},function(){})
+				(function(_id){
+					chrome.tabs.get(_id,function(tab){
+						if(chrome.runtime.lastError){
+							return;
+						}
+						if(tab&&sub.isInjectable(tab.url)){
+							execScript(_id,{func:function(){window.stop();}});
+						}
+					});
+				})(ids[i]);
 			}
 		},
 		next:function(){
 			if(sub.message.npok){
 				sub.open(sub.message.url,sub.cons.next.optype,sub.cons.next.index,sub.cons.next.pin);
 				sub.cons.next={};
+				saveSessionState("_su_next",sub.cons.next);
 			}else{
 				sub.cons.next={};
 				sub.cons.next.index=sub.getIndex(sub.getConfValue("selects","n_position"),"new")[0];
 				sub.cons.next.pin=sub.getConfValue("checks","n_pin");
 				sub.cons.next.optype=sub.getConfValue("selects","n_optype");
 				sub.cons.next.keywds=(sub.getConfValue("texts","n_npkey_n")||sub.getConfValue("texts","n_npkey_p")).split(",");
-				chrome.tabs.executeScript({file:"js/namespace.js",runAt:"document_start",allFrames:true},function(){})	
-				chrome.tabs.executeScript({file:"js/inject/np.js",runAt:"document_start",allFrames:true},function(){})				
+				saveSessionState("_su_next",sub.cons.next);
+				if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
+					execScript(sub.curTab.id,{files:["js/namespace.js","js/inject/np.js"],allFrames:true});
+				}
 			}
 		},
 		previous:function(){
@@ -1424,6 +1635,9 @@ var sub={
 				if(sub.cons.pretab[i].tabId!=curTabId&&ids.contains(sub.cons.pretab[i].tabId)){
 					console.log(sub.cons.pretab[i].tabId)
 					chrome.tabs.update(sub.cons.pretab[i].tabId,{active:true},function(){
+						if(chrome.runtime.lastError){
+							return;
+						}
 						//sub.cons.pretab.length=2;
 					});
 					break;
@@ -1466,18 +1680,34 @@ var sub={
 					//if(sub.curWin.tabs.length==1&&!sub.curWin.incognito&&_closeKeep){
 						chrome.tabs.create({},function(){
 							chrome.tabs.remove(ids,function(){
-								(selvalue!="s_default")?chrome.tabs.update(selid,{active:true}):null;
+								if(selvalue!="s_default"){
+									chrome.tabs.update(selid,{active:true},function(){
+										if(chrome.runtime.lastError){
+											return;
+										}
+									});
+								}
 							});
 						})
 					}else{
 						chrome.tabs.remove(ids,function(){
-							(selvalue!="s_default")?chrome.tabs.update(selid,{active:true}):null;
+							if(selvalue!="s_default"){
+								chrome.tabs.update(selid,{active:true},function(){
+									if(chrome.runtime.lastError){
+										return;
+									}
+								});
+							}
 						});
 					}					
 				}
 				if(ids.length>1&&sub.getConfValue("checks","n_closeConfirm")){
 					chrome.tabs.sendMessage(sub.curTab.id,{type:"set_confirm"},function(response){
-						if(response.message){
+						if(chrome.runtime.lastError){
+							_funClose();
+							return;
+						}
+						if(response&&response.message){
 							_funClose();
 						}
 					});
@@ -1660,13 +1890,11 @@ var sub={
 				var theTarget=sub.getConfValue("selects","n_optype"),
 					theIndex=sub.getIndex(sub.getConfValue("selects","n_position"),"new")[0],
 					thePin=sub.getConfValue("checks","n_pin");
-				var theURL,
-					clipOBJ=document.body.appendChild(document.createElement("textarea"));
-				clipOBJ.focus();
-				document.execCommand('paste');
-				theURL=clipOBJ.value;
-				clipOBJ.remove();
-				sub.open(theURL,theTarget,theIndex,thePin);
+				clipboardRead().then(function(theURL){
+					if(theURL){
+						sub.open(theURL,theTarget,theIndex,thePin);
+					}
+				});
 			}
 			var thepers=["clipboardRead"];
 			var theorgs;
@@ -1677,15 +1905,30 @@ var sub={
 			//fix contextmenu from switchtab by rges or wges
 			if((sub.message.type=="action_wges"||sub.message.type=="action_rges")&&sub.message.sendValue.buttons==2){
 				chrome.tabs.sendMessage(id,{type:"fix_switchtab",value:"contextmenu"},function(response){
-					chrome.tabs.update(id,{active:true});
+					if(chrome.runtime.lastError){
+						return;
+					}
+					chrome.tabs.update(id,{active:true},function(){
+						if(chrome.runtime.lastError){
+							return;
+						}
+					});
 				});
 			}else{
-				chrome.tabs.update(id,{active:true});
+				chrome.tabs.update(id,{active:true},function(){
+					if(chrome.runtime.lastError){
+						return;
+					}
+				});
 			}
 		},
 		move:function(){
 			var index=sub.getIndex(sub.getConfValue("selects","n_position_lrhl"))[0];
-			chrome.tabs.move(sub.curTab.id,{index:index});
+			chrome.tabs.move(sub.curTab.id,{index:index},function(){
+				if(chrome.runtime.lastError){
+					return;
+				}
+			});
 		},
 		detach:function(){
 			if(sub.curWin.tabs.length==1){return;}
@@ -1704,15 +1947,26 @@ var sub={
 			var ids=sub.getId(sub.getConfValue("selects","n_tab"));
 			if(ids.length==1){
 				chrome.tabs.get(ids[0],function(tab){
+					if(chrome.runtime.lastError){
+						return;
+					}
 					var _pin=tab.pinned?false:true;
-					chrome.tabs.update(ids[0],{pinned:_pin});
+					chrome.tabs.update(ids[0],{pinned:_pin},function(){
+						if(chrome.runtime.lastError){
+							return;
+						}
+					});
 				})
 			}else{
 				chrome.windows.getCurrent({populate:true},function(window){
 					for(var i=0;i<window.tabs.length/*&&ids.contains(window.tabs[i].id)*/;i++){
 						if(!ids.contains(window.tabs[i].id)){continue;}
 						_pin=window.tabs[i].pinned?false:true;
-						chrome.tabs.update(window.tabs[i].id,{pinned:_pin});
+						chrome.tabs.update(window.tabs[i].id,{pinned:_pin},function(){
+							if(chrome.runtime.lastError){
+								return;
+							}
+						});
 					}
 				})
 				// for(var i=0;i<ids.length;i++){
@@ -1726,7 +1980,11 @@ var sub={
 			for(var i=0;i<ids.length;i++){
 				chrome.tabs.duplicate(ids[i],function(tab){
 					if(sub.getConfValue("checks","n_duplicatetype")){
-						chrome.tabs.update(sub.curTab.id,{highlighted:true});
+						chrome.tabs.update(sub.curTab.id,{highlighted:true},function(){
+							if(chrome.runtime.lastError){
+								return;
+							}
+						});
 					}
 				});
 			}
@@ -1734,24 +1992,23 @@ var sub={
 		copytabele:function(){
 			var theFunction=function(){
 				var theIndex=sub.getIndex(sub.getConfValue("selects","n_tab_single"))[0];
+				var cpcontent=sub.getConfValue("selects","n_copytabele_content");
 				chrome.tabs.query({index:theIndex,currentWindow:true},function(tabs){
 					var cptarget=tabs[0];
-					var cpcontent=sub.getConfValue("selects","n_copytabele_content");
-					var clipOBJ=document.body.appendChild(document.createElement("textarea"));
+					if(!cptarget){return;}
+					var text="";
 					switch(cpcontent){
 						case"s_tabele_title":
-							clipOBJ.value=cptarget.title;
+							text=cptarget.title;
 							break;
 						case"s_tabele_url":
-							clipOBJ.value=cptarget.url;
+							text=cptarget.url;
 							break;
 						case"s_tabele_aslnk":
-							clipOBJ.value='<a href="'+cptarget.url+'">'+cptarget.title+'<\/a>';
+							text='<a href="'+cptarget.url+'">'+cptarget.title+'<\/a>';
 							break;
-					}	
-					clipOBJ.select();
-					document.execCommand('copy');
-					clipOBJ.remove();				
+					}
+					clipboardWrite(text);
 				})
 			}
 			var thepers=["clipboardWrite"];
@@ -1818,6 +2075,9 @@ var sub={
 					sub.cons.mergewin.lastwins=(win.length>0)?win:sub.cons.mergewin.lastwins;
 					if(tabIds.length>0&&windows.length>1){
 						chrome.tabs.move(tabIds,{windowId:window.id,index:-1},function(){
+							if(chrome.runtime.lastError){
+								return;
+							}
 							if(winState!="normal"){
 								chrome.windows.update(window.id,{state:winState})
 							}
@@ -1830,6 +2090,9 @@ var sub={
 									if(sub.cons.mergewin.lastwins[_temp].length>1){
 										sub.cons.mergewin.lastwins[_temp].splice(0,1);
 										chrome.tabs.move(sub.cons.mergewin.lastwins[_temp],{windowId:window.id,index:-1},function(){
+											if(chrome.runtime.lastError){
+												return;
+											}
 											if(_temp==sub.cons.mergewin.lastwins.length-1){
 												chrome.windows.update(winId,{focused:true})
 											}
@@ -1860,12 +2123,9 @@ var sub={
 		//txt
 		copytxt:function(){//chk
 			if(!sub.message.selEle.txt){return;}
+			var txtToCopy=sub.message.selEle.txt;
 			var theFunction=function(){
-				var clipOBJ=document.body.appendChild(document.createElement("textarea"));
-				clipOBJ.value=sub.message.selEle.txt;
-				clipOBJ.select();
-				document.execCommand('copy');
-				clipOBJ.remove();				
+				clipboardWrite(txtToCopy);
 			}
 			var thepers=["clipboardWrite"];
 			var theorgs;
@@ -1903,40 +2163,35 @@ var sub={
 		},
 		txtsearchclip:function(){
 			console.log("txtsearchclip")
+			var _engine=sub.getConfValue("selects","n_txtengine"),
+				_target=sub.getConfValue("selects","n_optype"),
+				_code=sub.getConfValue("selects","n_encoding"),
+				_index=sub.getIndex(sub.getConfValue("selects","n_position"),"new")[0],
+				_pin=sub.getConfValue("checks","n_pin");
 			var theFunction=function(){
-				let _str,_obj=document.body.appendChild(document.createElement("textarea"));
-					_obj.focus();
-				document.execCommand('paste');
-				_str=_obj.value;
-				console.log(_obj)
-				_obj.remove();
-
-				let _url,_txt,
-					_engine=sub.getConfValue("selects","n_txtengine"),
-					_target=sub.getConfValue("selects","n_optype"),
-					_code=sub.getConfValue("selects","n_encoding"),
-					_index=sub.getIndex(sub.getConfValue("selects","n_position"),"new")[0],
-					_pin=sub.getConfValue("checks","n_pin");
-				switch(_code){
-					case"s_unicode":
-						_txt=escape(_str);
-						break;
-					case"s_uri":
-						_txt=encodeURI(_str);
-						break;
-					case"s_uric":
-						_txt=encodeURIComponent(_str);
-						break;
-					case"s_uricgbk":
-						_txt=GBK.URI.encodeURI(_str);
-						break;
-					default:
-						_txt=_str;
-						break;
-				}
-				_engine=config.general.engine.txtengine[_engine].content;
-				_url=_engine.replace(/%s/g,_txt);
-				sub.open(_url,_target,_index,_pin);
+				clipboardRead().then(function(_str){
+					let _url,_txt;
+					switch(_code){
+						case"s_unicode":
+							_txt=escape(_str);
+							break;
+						case"s_uri":
+							_txt=encodeURI(_str);
+							break;
+						case"s_uric":
+							_txt=encodeURIComponent(_str);
+							break;
+						case"s_uricgbk":
+							_txt=GBK.URI.encodeURI(_str);
+							break;
+						default:
+							_txt=_str;
+							break;
+					}
+					let engineConf=config.general.engine.txtengine[_engine].content;
+					_url=engineConf.replace(/%s/g,_txt);
+					sub.open(_url,_target,_index,_pin);
+				});
 			}
 			var thepers=["clipboardRead"];
 			var theorgs;
@@ -1993,12 +2248,9 @@ var sub={
 		},
 		copylnkurl:function(){
 			if(!sub.message.selEle.lnk){return;}
+			var lnk=sub.message.selEle.lnk;
 			var theFunction=function(){
-				var clipOBJ=document.body.appendChild(document.createElement("textarea"));
-				clipOBJ.value=sub.message.selEle.lnk;
-				clipOBJ.select();
-				document.execCommand('copy');
-				clipOBJ.remove();				
+				clipboardWrite(lnk);
 			}
 			var thepers=["clipboardWrite"];
 			var theorgs;
@@ -2006,12 +2258,9 @@ var sub={
 		},
 		copylnktxt:function(){
 			if(!sub.message.selEle.str){return;}
+			var str=sub.message.selEle.str;
 			var theFunction=function(){
-				var clipOBJ=document.body.appendChild(document.createElement("textarea"));
-				clipOBJ.value=sub.message.selEle.str;
-				clipOBJ.select();
-				document.execCommand('copy');
-				clipOBJ.remove();				
+				clipboardWrite(str);
 			}
 			var thepers=["clipboardWrite"];
 			var theorgs;
@@ -2019,12 +2268,9 @@ var sub={
 		},
 		copylnkaslnk:function(){
 			if(!sub.message.selEle.lnk){return;}
+			var html='<a href="'+sub.message.selEle.lnk+'">'+sub.message.selEle.str+'<\/a>';
 			var theFunction=function(){
-				var clipOBJ=document.body.appendChild(document.createElement("textarea"));
-				clipOBJ.value='<a href="'+sub.message.selEle.lnk+'">'+sub.message.selEle.str+'<\/a>';
-				clipOBJ.select();
-				document.execCommand('copy');
-				clipOBJ.remove();			
+				clipboardWrite(html);
 			}
 			var thepers=["clipboardWrite"];
 			var theorgs;
@@ -2084,12 +2330,9 @@ var sub={
 		},
 		copyimgurl:function(){
 			if(!sub.message.selEle.img){return;}
+			var imgUrl=sub.message.selEle.img;
 			var theFunction=function(){
-				var clipOBJ=document.body.appendChild(document.createElement("textarea"));
-				clipOBJ.value=sub.message.selEle.img;
-				clipOBJ.select();
-				document.execCommand('copy');
-				clipOBJ.remove();
+				clipboardWrite(imgUrl);
 			}
 
 			var thepers=["clipboardWrite"];
@@ -2098,7 +2341,9 @@ var sub={
 		},
 		copyimg:function(){
 			if(!sub.message.selEle.img){return;}
-			chrome.tabs.executeScript({file:"js/inject/copyimg.js",runAt:"document_start",allFrames:true},function(){})
+			if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
+				execScript(sub.curTab.id,{files:["js/inject/copyimg.js"],allFrames:true});
+			}
 		},
 		imgsearch:function(){
 			if(!sub.message.selEle.img){return;}
@@ -2182,8 +2427,19 @@ var sub={
 			chrome.runtime.reload();
 		},
 		closeapps:function(){
-			let _code='(function(){let eles=document.querySelectorAll("smartup.su_apps");let _fun=function(ele){window.setTimeout(function(){ele.remove();},500)};for(var i=0;i<eles.length;i++){eles[i].style.cssText+="transition:all .4s ease-in-out;opacity:0;top:0;";_fun(eles[i]);};}())'
-			chrome.tabs.executeScript({code:_code});
+			if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
+				execScript(sub.curTab.id,{
+					func:function(){
+						var eles=document.querySelectorAll("smartup.su_apps");
+						for(var i=0;i<eles.length;i++){
+							(function(ele){
+								ele.style.cssText+="transition:all .4s ease-in-out;opacity:0;top:0;";
+								window.setTimeout(function(){ele.remove();},500);
+							})(eles[i]);
+						}
+					}
+				});
+			}
 		},
 		dldir:function(){
 			var theFunction=function(){
@@ -2205,6 +2461,9 @@ var sub={
 					_close=sub.getConfValue("checks","n_closetab");
 				for(var i=0;i<ids.length;i++){
 					chrome.tabs.get(ids[i],function(tab){
+						if(chrome.runtime.lastError){
+							return;
+						}
 						chrome.bookmarks.search({url:tab.url},function(nodes){
 							if(nodes.length){
 								chrome.bookmarks.remove(nodes[0].id,function(){
@@ -2226,8 +2485,8 @@ var sub={
 			sub.checkPermission(thepers,theorgs,theFunction);
 		},
 		script:function(){
-			var _script=sub.getConfValue("selects","n_script");
-			chrome.tabs.executeScript({code:config.general.script.script[_script].content,runAt:"document_start"},function(){})
+			console.warn("smartUp MV3: arbitrary custom script execution is not supported.");
+			sub.showNotif("basic",sub.getI18n("ext_name"),"Manifest V3 does not allow executing arbitrary custom script strings.");
 		},
 		source:function(){
 			var theTarget=sub.getConfValue("selects","n_optype"),
@@ -2239,7 +2498,10 @@ var sub={
 		zoom:function(){
 			if(!chrome.tabs.setZoom){
 				sub.cons.zoom=sub.getConfValue("selects","n_zoom");
-				chrome.tabs.executeScript({file:"js/inject/zoom.js",runAt:"document_start"},function(){})
+				saveSessionState("_su_zoom",sub.cons.zoom);
+				if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
+					execScript(sub.curTab.id,{files:["js/inject/zoom.js"]});
+				}
 			}else{
 				var factorDefault=1;
 				console.log(sub.getConfData("checks","c_factor"));
@@ -2296,17 +2558,26 @@ var sub={
 					_notif=sub.getConfValue("checks","n_notif");
 				for(var i=0;i<ids.length;i++){
 					chrome.tabs.get(ids[i],function(tab){
+						if(chrome.runtime.lastError){
+							return;
+						}
 						chrome.pageCapture.saveAsMHTML({tabId:tab.id},function(data){
-							var url = window.URL.createObjectURL(data);
-							chrome.downloads.setShelfEnabled(_dlbar);
-							chrome.downloads.download({url:url,filename:tab.title+".mhtml"},function(dlid){
-								if(_close&&dlid){
-									chrome.tabs.remove(tab.id);
+							if(!data){return;}
+							blobToDataUrl(data).then(function(url){
+								if(chrome.downloads.setUiOptions){
+									chrome.downloads.setUiOptions({enabled:_dlbar});
+								}else if(chrome.downloads.setShelfEnabled){
+									chrome.downloads.setShelfEnabled(_dlbar);
 								}
-								if(_notif&&dlid){
-									sub.showNotif("basic",sub.getI18n("notif_title"),sub.getI18n("notif_con_dlok"))
-								}
-							})
+								chrome.downloads.download({url:url,filename:tab.title+".mhtml"},function(dlid){
+									if(_close&&dlid){
+										chrome.tabs.remove(tab.id);
+									}
+									if(_notif&&dlid){
+										sub.showNotif("basic",sub.getI18n("notif_title"),sub.getI18n("notif_con_dlok"))
+									}
+								})
+							}).catch(function(){});
 						})
 					})
 				}				
@@ -2334,13 +2605,19 @@ var sub={
 			}
 
 			if(_mail=="s_defaultmail"){
-				chrome.tabs.update(sub.curTab.id,{url:"mailto:?subject="+_sub+'&body='+_body});
+				chrome.tabs.update(sub.curTab.id,{url:"mailto:?subject="+_sub+'&body='+_body},function(){
+					if(chrome.runtime.lastError){
+						return;
+					}
+				});
 			}else{
 				chrome.tabs.create({url:"https://mail.google.com"+(_mail=="s_gmailapps"?"/a/"+_domain:"")+"/mail/?view=cm&fs=1&tf=1&su="+_sub+'&body='+_body})
 			}
 		},
 		print:function(){
-			chrome.tabs.executeScript({code:"window.print()",runAt:"document_start"},function(){})
+			if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
+				execScript(sub.curTab.id,{func:function(){window.print();}});
+			}
 		},
 
 		zoom_dep:function(){
@@ -2349,7 +2626,10 @@ var sub={
 					sub.cons.zoom=sub.theConf.selects[i].value;
 				}
 			}
-			chrome.tabs.executeScript({file:"js/inject/zoom.js",runAt:"document_start"},function(){})
+			saveSessionState("_su_zoom",sub.cons.zoom);
+			if(sub.curTab&&sub.isInjectable(sub.curTab.url)){
+				execScript(sub.curTab.id,{files:["js/inject/zoom.js"]});
+			}
 		},
 		mute:function(){
 			var ids=[];
@@ -2361,7 +2641,11 @@ var sub={
 							for(var i=0;i<tabs.length;i++){
 								ids.push(tabs[i].id);
 								var _audio=tabs[i].mutedInfo.muted?false:true;
-								chrome.tabs.update(tabs[i].id,{muted:_audio});
+								chrome.tabs.update(tabs[i].id,{muted:_audio},function(){
+									if(chrome.runtime.lastError){
+										return;
+									}
+								});
 							}
 						})
 					}
@@ -2370,15 +2654,26 @@ var sub={
 				ids=sub.getId(_mute);
 				if(ids.length==1){
 					chrome.tabs.get(ids[0],function(tab){
+						if(chrome.runtime.lastError){
+							return;
+						}
 						_mute=tab.mutedInfo.muted?false:true;
-						chrome.tabs.update(ids[0],{muted:_mute});
+						chrome.tabs.update(ids[0],{muted:_mute},function(){
+							if(chrome.runtime.lastError){
+								return;
+							}
+						});
 					})
 				}else{
 					chrome.windows.getCurrent({populate:true},function(window){
 						for(var i=0;i<window.tabs.length/*&&ids.contains(window.tabs[i].id)*/;i++){
 							if(!ids.contains(window.tabs[i].id)){continue;}
 							_mute=window.tabs[i].mutedInfo.muted?false:true;
-							chrome.tabs.update(window.tabs[i].id,{muted:_mute});
+							chrome.tabs.update(window.tabs[i].id,{muted:_mute},function(){
+								if(chrome.runtime.lastError){
+									return;
+								}
+							});
 						}
 					})
 				}
@@ -2504,7 +2799,7 @@ var sub={
 				chrome.topSites.get(function(sites){
 					let _obj={};
 						_obj.sites=sites;
-						_obj.listId=localStorage.getItem("homepageListId");
+						_obj.listId=getMeta("homepageListId");
 					sub.cons[_appname]=_obj;
 					sub.insertTest(_appname);
 				});
@@ -2714,44 +3009,29 @@ var sub={
 				}
 
 				chrome.management.getAll(function(exts){
-					let getBase64=function(url,size,callback){
-						console.log(url)
-					    var canvas = document.createElement("canvas");
-					    var ctx = canvas.getContext("2d");
-					    var img = new Image;
-					    img.crossOrigin = 'Anonymous';
-					    img.src = url;
-					    img.onload = function () {
-					        canvas.height = size;
-					        canvas.width = size;
-					        ctx.drawImage(img, 0, 0, size, size);
-					        var dataURL = canvas.toDataURL("image/" + "ico");
-					        callback.call(this, dataURL);
-					        // return dataURL;
-					        canvas = null;
-					    }
-					}
+					let getBase64=async function(url){
+						if(!url){return "";}
+						try{
+							var resp=await fetch(url);
+							var blob=await resp.blob();
+							return await blobToDataUrl(blob);
+						}catch(e){
+							return "";
+						}
+					};
 					for(var i=0;i<exts.length;i++){
 						exts[i].iconBase64="";
-						(function(i){
-							// console.time()
-							getBase64(exts[i].icons?exts[i].icons[exts[i].icons.length-1].url:"",(exts[i].icons?exts[i].icons[exts[i].icons.length-1].size:32),function(data){
-								exts[i].iconBase64=data;
+						(function(idx){
+							var iconUrl=exts[idx].icons&&exts[idx].icons.length?exts[idx].icons[exts[idx].icons.length-1].url:"";
+							getBase64(iconUrl).then(function(data){
+								exts[idx].iconBase64=data;
 							});
-							// console.timeEnd();
 						})(i);
 						if(exts[i].enabled){
 							if(exts[i].id!=sub.extID){
 								_obj.extLast.push(exts[i].id);
 							}
 						}
-						// if(exts[i].type=="extension"){
-						// 	if(exts[i].enabled){
-						// 		if(exts[i].id!=sub.extID){_obj.ext_enabled.push(exts[i]);}
-						// 	}else{
-						// 		_obj.ext_disabled.push(exts[i]);
-						// 	}
-						// }
 					}
 					_obj.exts=exts;
 					sub.cons[_appname]=_obj;
@@ -2896,7 +3176,7 @@ var sub={
 		}else{
 			_isSync=false;
 		}
-		_isSync?localStorage.setItem("sync","true"):localStorage.setItem("sync","false");
+		_isSync?setMeta("sync","true"):setMeta("sync","false");
 		if(_isSync){
 			chrome.storage.sync.clear(function(){
 				chrome.storage.sync.set(config,function(){
@@ -2905,11 +3185,13 @@ var sub={
 						sub.cons.lastErr=chrome.runtime.lastError.message;
 						chrome.storage.sync.set(sub.cons.lastConf,function(){
 							loadConfig();
-							chrome.runtime.sendMessage({type:"confErr",lastErr:sub.cons.lastErr})
+							safeSendRuntimeMessage({type:"confErr",lastErr:sub.cons.lastErr});
+							if(typeof sendResponse==="function"){sendResponse({ok:false,lastErr:sub.cons.lastErr});}
 						});
 					}else{
 						loadConfig();
-						chrome.runtime.sendMessage({type:"confOK"});
+						safeSendRuntimeMessage({type:"confOK"});
+						if(typeof sendResponse==="function"){sendResponse({ok:true});}
 					}
 				})
 			})
@@ -2918,10 +3200,12 @@ var sub={
 				let _obj={};
 					_obj.config=config;
 					_obj.localConfig=items.localConfig;
+					_obj._su_meta=swMeta;
 				chrome.storage.local.clear(function(){
 					chrome.storage.local.set(_obj,function(){
 						loadConfig();
-						chrome.runtime.sendMessage({type:"confOK"});
+						safeSendRuntimeMessage({type:"confOK"});
+						if(typeof sendResponse==="function"){sendResponse({ok:true});}
 					})
 				})
 			})
@@ -3199,7 +3483,7 @@ var sub={
 		},
 		_34:function(){
 			config.general.sync.autosync=true;
-			localStorage.setItem("first","true");
+			setMeta("first","true");
 			chrome.storage.local.get(function(items){
 				if(items&items.apps){
 					items.local={};
@@ -3223,7 +3507,7 @@ var sub={
 		},
 		_33:function(){
 			config.general.sync.autosync=true;
-			localStorage.setItem("first","true");
+			setMeta("first","true");
 			chrome.storage.local.get(function(items){
 				if(items&items.apps){
 					items.local={};
@@ -3826,9 +4110,10 @@ var sub={
 				sub.cons.lastConf=config;
 				config=message.value;
 				sub.saveConf(true,sendResponse);
-				break;
+				return true;
 			case"per_clear":
 				sub.cons.permissions={};
+				saveSessionState("_su_permissions",{});
 				break;
 			case"getpers":
 				sub.initpers();
@@ -3880,7 +4165,7 @@ var sub={
 				}
 				sub.theConf=config.wges.actions[_id];
 				if(sub.theConf.name=="scroll"){//fix action scrollame});
-					window.setTimeout(function(){
+					setTimeout(function(){
 						sub.initCurrent(sender,sub.theConf);
 					},200)
 					return
@@ -3890,7 +4175,7 @@ var sub={
 			case"action_dca":
 				sub.theConf=config.dca.actions[0];
 				if(sub.theConf.name=="scroll"){//fix action scrollame});
-					window.setTimeout(function(){
+					setTimeout(function(){
 						sub.initCurrent(sender,sub.theConf);
 					},200)
 					return
@@ -3929,16 +4214,14 @@ var sub={
 				sub.theConf=config.ksa.actions[sub.message.id];
 				if(sub.theConf.name=="paste"){//for action paste
 					sendResponse(sub.theConf);//error log, if none sendResponse
+					var ksaTabId=sender&&sender.tab?sender.tab.id:null;
 					sub.checkPermission(["clipboardRead"],null,function(){
-						var domCB=document.createElement("textarea");
-							domCB.classList.add("su_cb_textarea");
-						document.body.appendChild(domCB);
-						domCB.focus();
-						document.execCommand("paste");
-						sub.theConf.paste=domCB.value;
-						sub.theConf.typeAction="paste";
-						chrome.tabs.sendMessage(sender.tab.id,{type:"actionPaste",value:sub.theConf},function(response){
-							domCB.remove();
+						clipboardRead().then(function(text){
+							sub.theConf.paste=text;
+							sub.theConf.typeAction="paste";
+							if(ksaTabId!==null){
+								chrome.tabs.sendMessage(ksaTabId,{type:"actionPaste",value:sub.theConf},function(){void chrome.runtime.lastError;});
+							}
 						});
 					});
 				}else{
@@ -3952,16 +4235,14 @@ var sub={
 				sub.theConf.type="action";
 				if(sub.theConf.name=="paste"){//for action paste
 					sendResponse(sub.theConf);//error log, if none sendResponse
+					var actTabId=sender&&sender.tab?sender.tab.id:null;
 					sub.checkPermission(["clipboardRead","clipboardWrite"],null,function(){
-						var domCB=document.createElement("textarea");
-							domCB.classList.add("su_cb_textarea");
-						document.body.appendChild(domCB);
-						domCB.focus();
-						document.execCommand("paste");
-						sub.theConf.paste=domCB.value;
-						sub.theConf.typeAction="paste";
-						chrome.tabs.sendMessage(sender.tab.id,{type:"actionPaste",value:sub.theConf},function(response){
-							domCB.remove();
+						clipboardRead().then(function(text){
+							sub.theConf.paste=text;
+							sub.theConf.typeAction="paste";
+							if(actTabId!==null){
+								chrome.tabs.sendMessage(actTabId,{type:"actionPaste",value:sub.theConf},function(){void chrome.runtime.lastError;});
+							}
 						});
 					});
 				}else{
@@ -3987,45 +4268,71 @@ var sub={
 	},
 	apps:{
 		autoreload:{
+			clearTimers:function(tabId){
+				if(autoreloadTimers[tabId]){
+					clearInterval(autoreloadTimers[tabId].timer);
+					clearInterval(autoreloadTimers[tabId].countDown);
+					delete autoreloadTimers[tabId];
+				}
+			},
 			reload:function(message,sender,sendResponse){
+				var tabId=sender&&sender.tab?sender.tab.id:null;
+				if(tabId===null){return;}
 				if(message.value.type=="start"){
 					if(!sub.cons.autoreload){
 						sub.cons.autoreload={};
-						sub.cons.autoreload[sender.tab.id]={};
-					}else if(!sub.cons.autoreload[sender.tab.id]){
-						sub.cons.autoreload[sender.tab.id]={};
 					}
 					this.clear(message,sender,sendResponse);
-					sub.cons.autoreload[sender.tab.id].timeRemain=message.value.interval;
-					sub.cons.autoreload[sender.tab.id].iconCountdown=message.value.iconCountdown;
-					sub.cons.autoreload[sender.tab.id].bypassCache=message.value.bypassCache;
-					
-					if(sub.cons.autoreload[sender.tab.id].iconCountdown){
-						chrome.browserAction.setBadgeText({text:sub.cons.autoreload[sender.tab.id].timeRemain.toString(),tabId:sender.tab.id});
-						sub.cons.autoreload[sender.tab.id].countDown=window.setInterval(function(){
-							sub.cons.autoreload[sender.tab.id].timeRemain--;
-							chrome.browserAction.setBadgeText({text:sub.cons.autoreload[sender.tab.id].timeRemain.toString(),tabId:sender.tab.id});
-						},1000);
-					}else{
-						sub.cons.autoreload[sender.tab.id].countDown=window.setInterval(function(){
-							sub.cons.autoreload[sender.tab.id].timeRemain--;
-						},1000)	
+					var intervalSec=Math.max(1,Number(message.value.interval)||10);
+					sub.cons.autoreload[tabId]={
+						interval:intervalSec,
+						timeRemain:intervalSec,
+						iconCountdown:!!message.value.iconCountdown,
+						bypassCache:!!message.value.bypassCache,
+						nextReloadAt:Date.now()+intervalSec*1000
+					};
+					saveSessionState("_su_autoreload",sub.cons.autoreload);
+					if(chrome.alarms){
+						chrome.alarms.create("su_autoreload_"+tabId,{periodInMinutes:intervalSec/60});
 					}
-					sub.cons.autoreload[sender.tab.id].timer=window.setInterval(function(){
-						chrome.tabs.reload(sender.tab.id,{bypassCache:sub.cons.autoreload[sender.tab.id].bypassCache});
-						sub.cons.autoreload[sender.tab.id].timeRemain=message.value.interval+1;
-					},message.value.interval*1000)
+					autoreloadTimers[tabId]={};
+					if(sub.cons.autoreload[tabId].iconCountdown){
+						chrome.action.setBadgeText({text:String(intervalSec),tabId:tabId},function(){void chrome.runtime.lastError;});
+					}
+					autoreloadTimers[tabId].countDown=setInterval(function(){
+						var entry=sub.cons.autoreload&&sub.cons.autoreload[tabId];
+						if(!entry){return;}
+						entry.timeRemain=Math.max(0,Math.ceil((entry.nextReloadAt-Date.now())/1000));
+						if(entry.iconCountdown){
+							chrome.action.setBadgeText({text:String(entry.timeRemain),tabId:tabId},function(){void chrome.runtime.lastError;});
+						}
+					},1000);
+					if(intervalSec<30){
+						autoreloadTimers[tabId].timer=setInterval(function(){
+							var entry=sub.cons.autoreload&&sub.cons.autoreload[tabId];
+							if(!entry){return;}
+							chrome.tabs.reload(tabId,{bypassCache:entry.bypassCache},function(){void chrome.runtime.lastError;});
+							entry.nextReloadAt=Date.now()+entry.interval*1000;
+							entry.timeRemain=entry.interval;
+							saveSessionState("_su_autoreload",sub.cons.autoreload);
+						},intervalSec*1000);
+					}
 				}else{
 					this.clear(message,sender,sendResponse);
 				}
 			},
-			clear:function(message,sender,sendResponse){
-				if(sub.cons.autoreload&&sub.cons.autoreload[sender.tab.id]){
-					window.clearInterval(sub.cons.autoreload[sender.tab.id].timer);
-					window.clearInterval(sub.cons.autoreload[sender.tab.id].countDown);
-					sub.cons.autoreload[sender.tab.id].timeRemain=0;
+			clear:function(message,sender,sendResponse,explicitTabId){
+				var tabId=(explicitTabId!==undefined)?explicitTabId:(sender&&sender.tab?sender.tab.id:null);
+				if(tabId===null){return;}
+				sub.apps.autoreload.clearTimers(tabId);
+				if(chrome.alarms){
+					chrome.alarms.clear("su_autoreload_"+tabId,function(){void chrome.runtime.lastError;});
 				}
-				chrome.browserAction.setBadgeText({text:"",tabId:sender.tab.id});
+				if(sub.cons.autoreload&&sub.cons.autoreload[tabId]){
+					delete sub.cons.autoreload[tabId];
+					saveSessionState("_su_autoreload",sub.cons.autoreload);
+				}
+				chrome.action.setBadgeText({text:"",tabId:tabId},function(){void chrome.runtime.lastError;});
 			},
 			getConf:function(message,sender,sendResponse){
 				sendResponse({config:config.apps[message.app],value:sub.cons[message.app],tabId:sender.tab.id});
@@ -4034,42 +4341,15 @@ var sub={
 		rss:{
 			getMessage:function(message,sender,sendResponse){
 				console.log(message);
-				url=message.value;
+				var url=message.value;
+				var tabId=sender&&sender.tab?sender.tab.id:null;
 				fetch(url)
 					.then(response => response.text())
-					.then(str => (new window.DOMParser()).parseFromString(str, "text/xml"))
-					.then(xmlData=>{
-						sub.testdata=xmlData
-						let data={};
-						let replace_cdata=function(str){
-							let newstr;
-							newstr=str.indexOf("<![CDATA[")==0?str.replace("<![CDATA[",""):str;
-							newstr=newstr.indexOf("]]>")==newstr.length-3?newstr.replace("]]>",""):newstr;
-							return newstr;
+					.then(str => sendToOffscreen({action:"parseRss",xml:str,defaultImg:chrome.runtime.getURL("/image/rss.svg")}))
+					.then(resp=>{
+						if(resp&&resp.ok&&tabId!==null){
+							chrome.tabs.sendMessage(tabId,{type:"rssData",value:resp.data,feedURL:url},function(){void chrome.runtime.lastError;});
 						}
-						data={
-							title:replace_cdata(xmlData.querySelector("channel>title")?DOMPurify.sanitize(xmlData.querySelector("channel>title").textContent).toString():"noname"),
-							link:replace_cdata(xmlData.querySelector("channel>image>link")?DOMPurify.sanitize(xmlData.querySelector("channel>image>link").textContent).toString():""),
-							img:replace_cdata(xmlData.querySelector("channel>image>url")?DOMPurify.sanitize(xmlData.querySelector("channel>image>url").textContent).toString():chrome.runtime.getURL("/image/rss.svg"))
-						}
-
-						let items=xmlData.querySelectorAll("item");
-						data.items=[];
-						for(var i=0;i<items.length;i++){
-							var _nodes=items[i].childNodes;
-						    var _object={};
-							for(var ii=0;ii<_nodes.length;ii++){
-								if(_nodes[ii].tagName){
-									_object[_nodes[ii].tagName.toLowerCase()]=DOMPurify.sanitize(replace_cdata(_nodes[ii].textContent)).toString();
-								}
-							}
-							data.items.push(_object);
-						}
-						return data;
-					})
-					.then(data=>{
-						console.log(data);
-						chrome.tabs.sendMessage(sender.tab.id,{type:"rssData",value:data,feedURL:url});
 					})
 					.catch(err=>console.log(err))
 			},
@@ -4091,7 +4371,8 @@ var sub={
 		},
 		jslist:{
 			jsRun:function(message){
-				chrome.tabs.executeScript({code:config.general.script.script[message.value].content,runAt:"document_start"})
+				console.warn("smartUp MV3: arbitrary custom script execution is not supported.");
+				sub.showNotif("basic",sub.getI18n("ext_name"),"Manifest V3 does not allow executing arbitrary custom script strings.");
 			}
 		},
 		appslist:{
@@ -4310,17 +4591,11 @@ var sub={
 						}
 						fetch("http://east.swlc.net.cn/LotteryNew/AnnouncementDetail.aspx",_options)
 							.then(response => response.text())
-							.then(str => (new window.DOMParser()).parseFromString(str, "text/html"))
-							.then(htmlData=>{
-								var _options=htmlData.querySelectorAll("td");
-								var data=[];
-								for(var i=5;i<12;i++){
-									data.push(DOMPurify.sanitize(_options[i].querySelector("font").textContent).toString());
+							.then(str => sendToOffscreen({action:"parseLotteryData",html:str,start:5,end:12}))
+							.then(resp=>{
+								if(resp&&resp.ok){
+									chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:resp.data,lotteryType:message.value.type});
 								}
-								return data;
-							})
-							.then(data=>{
-								chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:data,lotteryType:message.value.type});
 							})
 						break;
 					case"lottery_sd":
@@ -4334,20 +4609,11 @@ var sub={
 						}
 						fetch("http://east.swlc.net.cn/LotteryNew/AnnouncementDetail.aspx",_options)
 							.then(response => response.text())
-							.then(str => (new window.DOMParser()).parseFromString(str, "text/html"))
-							.then(htmlData=>{
-								console.log(htmlData);
-								var _options=htmlData.querySelectorAll("td");
-								console.log(_options)
-								var data=[];
-								for(var i=5;i<8;i++){
-									data.push(DOMPurify.sanitize(_options[i].querySelector("font").textContent).toString());
+							.then(str => sendToOffscreen({action:"parseLotteryData",html:str,start:5,end:8}))
+							.then(resp=>{
+								if(resp&&resp.ok){
+									chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:resp.data,lotteryType:message.value.type});
 								}
-								return data;
-							})
-							.then(data=>{
-								console.log(data);
-								chrome.tabs.sendMessage(sender.tab.id,{type:"data",value:data,lotteryType:message.value.type});
 							})
 						break;
 				}
@@ -4363,7 +4629,7 @@ var sub={
 					case"lottery_pls":
 						fetch(urlOBJ[message.value.type])
 							.then(response => response.text())
-							.then(text => JSON.parse(DOMPurify.sanitize(text)))
+							.then(text => JSON.parse(text))
 							.then(arrayData => arrayData[0])
 							.then(termData =>{
 								console.log(termData);
@@ -4381,19 +4647,11 @@ var sub={
 						}
 						fetch("http://east.swlc.net.cn/LotteryNew/AnnouncementDetail.aspx",_options)
 							.then(response => response.text())
-							.then(str => (new window.DOMParser()).parseFromString(str, "text/html"))
-							.then(htmlData=>{
-								console.log(htmlData);
-								var _options=htmlData.querySelectorAll("#no option");
-								console.log(_options)
-								var data=[];
-								for(var i=0;i<_options.length;i++){
-									data.push(DOMPurify.sanitize(_options[i].value).toString());
+							.then(str => sendToOffscreen({action:"parseLotteryTerm",html:str}))
+							.then(resp=>{
+								if(resp&&resp.ok){
+									chrome.tabs.sendMessage(sender.tab.id,{type:"term",value:resp.data});
 								}
-								return data;
-							})
-							.then(data=>{
-								chrome.tabs.sendMessage(sender.tab.id,{type:"term",value:data});
 							})
 						break;
 					case"lottery_sd":
@@ -4407,19 +4665,11 @@ var sub={
 						}
 						fetch("http://east.swlc.net.cn/LotteryNew/AnnouncementDetail.aspx",_options)
 							.then(response => response.text())
-							.then(str => (new window.DOMParser()).parseFromString(str, "text/html"))
-							.then(htmlData=>{
-								var _options=htmlData.querySelectorAll("#no option");
-								console.log(_options)
-								var data=[];
-								for(var i=0;i<_options.length;i++){
-									data.push(DOMPurify.sanitize(_options[i].value).toString());
+							.then(str => sendToOffscreen({action:"parseLotteryTerm",html:str}))
+							.then(resp=>{
+								if(resp&&resp.ok){
+									chrome.tabs.sendMessage(sender.tab.id,{type:"term",value:resp.data});
 								}
-								console.log(data)
-								return data;
-							})
-							.then(data=>{
-								chrome.tabs.sendMessage(sender.tab.id,{type:"term",value:data});
 							})
 						break;
 				}
@@ -4465,17 +4715,14 @@ var sub={
 
 				try {
 					let response = await fetch("https://bing.com/HPImageArchive.aspx?idx=0&n=1");
-					let data=await response.text();
-						data=(new window.DOMParser()).parseFromString(data, "text/xml");
-					let _data={
-						id:0,
-						imageURL:"https://www.bing.com"+DOMPurify.sanitize(data.querySelector("images>image>url").textContent).toString(),
-						copyrightString:DOMPurify.sanitize(data.querySelector("images>image>copyright").textContent).toString(),
-						copyrightURL:DOMPurify.sanitize(data.querySelector("images>image>copyrightlink").textContent).toString()
-					};
-					if(localStorage.getItem("homepageURL")!=_data.imageURL){
-						chrome.tabs.sendMessage(sender.tab.id,{type:"imageURL",value:_data});
-						sub.apps.homepage.getImage(message,sender,sendResponse,_data);
+					let xmlText = await response.text();
+					let resp = await sendToOffscreen({action:"parseBingImage",xml:xmlText});
+					if(resp&&resp.ok){
+						let _data=resp.data;
+						if(getMeta("homepageURL")!=_data.imageURL){
+							chrome.tabs.sendMessage(sender.tab.id,{type:"imageURL",value:_data});
+							sub.apps.homepage.getImage(message,sender,sendResponse,_data);
+						}
 					}
 				} catch(e) {
 					console.log(e.toString());
@@ -4485,7 +4732,7 @@ var sub={
 				return;
 			},
 			setListId:function(message,sender,sendResponse){
-				localStorage.setItem("homepageListId",message.value);
+				setMeta("homepageListId",message.value);
 			}
 		},
 		tbkjx:{
@@ -4500,11 +4747,11 @@ var sub={
 					.then(response=>response.json())
 					.then(json=>{
 						console.log(_configURL);
-						if(!localStorage.getItem("tbkjx_dataversion")||Number(json.version)>=sub.date.get()){
+						if(!getMeta("tbkjx_dataversion")||Number(json.version)>=sub.date.get()){
 							_url=_url+"?"+sub.date.get().toString();
-							localStorage.setItem("tbkjx_dataversion",json.version);
+							setMeta("tbkjx_dataversion",json.version);
 						}else{
-							_url=_url+"?"+localStorage.getItem("tbkjx_dataversion");
+							_url=_url+"?"+getMeta("tbkjx_dataversion");
 						}
 						console.log(_url);
 						fetch(_url)
@@ -4656,7 +4903,7 @@ var sub={
 		DBUpgrade:function(dbname,ver){
 			ver=ver||1;
 			return new Promise((resolve,reject)=>{
-				let request=window.indexedDB.open(dbname,ver);
+				let request=indexedDB.open(dbname,ver);
 				request.onerror=reject;
 				request.onupgradeneeded=function(e){
 					resolve(e.target.result);
@@ -4665,7 +4912,7 @@ var sub={
 		},
 		DBGet:function(dbname){
 			return new Promise((resolve,reject)=>{
-				const request=window.indexedDB.open(dbname);
+				const request=indexedDB.open(dbname);
 				request.onerror=reject;
 				request.onsuccess=function(e){
 					let db=e.target.result;
@@ -4677,85 +4924,130 @@ var sub={
 	}
 }
 
-chrome.browserAction.onClicked.addListener(function(tab){
-	if(config.icon.settings.type=="back"){
-		//sub.extID=chrome.runtime.id?chrome.runtime.id:null;
-		var theConf=config.icon.actions[0];
-		sub.theConf=theConf;
-		sub.initCurrent(null,sub.theConf);
-	}else{
-		chrome.tabs.query({active:true,currentWindow:true},function(tabs){
-			sub.curTab=tabs[0];
-			if(sub.curTab&&sub.curTab.url&&(sub.curTab.url.indexOf("http://")==0||sub.curTab.url.indexOf("https://")==0||sub.curTab.url.indexOf("file://")==0)){
-				chrome.tabs.sendMessage(tabs[0].id,{type:"icon"},function(response){
-					if(chrome.runtime.lastError){
-						return;
-					}
-					if(response&&response.type=="action_icon"){
-						sub.message=response;
-						sub.extID=chrome.runtime.id?chrome.runtime.id:null;
-						var theConf=config.icon.actions[0];
-						sub.theConf=theConf;
-						sub.initCurrent(null,sub.theConf);
-						console.log(sub.message)
-					}
-				});
-			}
-		})
-	}
+chrome.action.onClicked.addListener(function(tab){
+	ensureReady().then(function(){
+		if(config.icon.settings.type=="back"){
+			//sub.extID=chrome.runtime.id?chrome.runtime.id:null;
+			var theConf=config.icon.actions[0];
+			sub.theConf=theConf;
+			sub.initCurrent(null,sub.theConf);
+		}else{
+			chrome.tabs.query({active:true,currentWindow:true},function(tabs){
+				sub.curTab=tabs[0];
+				if(sub.curTab&&sub.curTab.url&&(sub.curTab.url.indexOf("http://")==0||sub.curTab.url.indexOf("https://")==0||sub.curTab.url.indexOf("file://")==0)){
+					chrome.tabs.sendMessage(tabs[0].id,{type:"icon"},function(response){
+						if(chrome.runtime.lastError){
+							return;
+						}
+						if(response&&response.type=="action_icon"){
+							sub.message=response;
+							sub.extID=chrome.runtime.id?chrome.runtime.id:null;
+							var theConf=config.icon.actions[0];
+							sub.theConf=theConf;
+							sub.initCurrent(null,sub.theConf);
+							console.log(sub.message)
+						}
+					});
+				}
+			})
+		}
+	});
 })
+
+chrome.tabs.onActivated.addListener(function(info){
+	ensureReady().then(function(){
+		sub.handleEvent.onTabsActivated(info);
+	});
+});
+
+chrome.storage.onChanged.addListener(function(changes,areaName){
+	if(areaName==="local"&&changes._su_meta&&changes._su_meta.newValue&&typeof changes._su_meta.newValue==="object"){
+		swMeta=changes._su_meta.newValue;
+	}
+});
+
+if(chrome.alarms){
+	chrome.alarms.onAlarm.addListener(function(alarm){
+		if(!alarm||!alarm.name||alarm.name.indexOf("su_autoreload_")!==0){return;}
+		var tabId=parseInt(alarm.name.substr("su_autoreload_".length),10);
+		if(isNaN(tabId)){return;}
+		ensureReady().then(function(){
+			var entry=sub.cons.autoreload&&sub.cons.autoreload[tabId];
+			if(!entry){
+				chrome.alarms.clear(alarm.name,function(){void chrome.runtime.lastError;});
+				return;
+			}
+			if(autoreloadTimers[tabId]&&autoreloadTimers[tabId].timer){
+				return;
+			}
+			chrome.tabs.get(tabId,function(tab){
+				if(chrome.runtime.lastError||!tab){
+					sub.apps.autoreload.clear(null,null,null,tabId);
+					return;
+				}
+				chrome.tabs.reload(tabId,{bypassCache:!!entry.bypassCache},function(){void chrome.runtime.lastError;});
+				entry.nextReloadAt=Date.now()+entry.interval*1000;
+				entry.timeRemain=entry.interval;
+				saveSessionState("_su_autoreload",sub.cons.autoreload);
+			});
+		});
+	});
+}
 
 if(!chrome.runtime.getPlatformInfo){}
 else{
-	chrome.runtime.getPlatformInfo(function(info){
-		sub.cons.os=info.os;
-		sub.checkMouseup();
-	})	
+	ensureReady().then(function(){
+		chrome.runtime.getPlatformInfo(function(info){
+			sub.cons.os=info.os;
+			sub.checkMouseup();
+		});
+	});
 }
 
 if(!chrome.runtime.onInstalled){}
 else{
 	chrome.runtime.onInstalled.addListener(function(details){
 		console.log(details.reason);
-		chrome.windows.getAll({populate:true},function(windows){
-			for(var i=0;i<windows.length;i++){
-				for(var ii=0;ii<windows[i].tabs.length;ii++){
-					chrome.tabs.executeScript(windows[i].tabs[ii].id,{file:"js/event.js",runAt:"document_start",allFrames:true})
-				}
-			}
-		})
-		if(details.reason=="install"){
-			chrome.tabs.create({url:"../html/options.html"});
-		}
-		if(details.reason=="update"){
-			chrome.storage.sync.get(function(items){
-				if(devMode||(items.general&&items.general.settings.notif)){
-					var notif={
-				        type:"list",
-				        title:sub.getI18n("notif_title_update"),
-				        message:"",
-				        iconUrl: "icon.png",
-				        items: [],
-				        buttons:[
-							{title:sub.getI18n("notif_btn_open"),iconUrl:"image/open.svg"},
-							{title:/*chrome.i18n.getMessage*/sub.getI18n("review"),iconUrl:"image/star.svg"}
-						]
-					}
-					var xhr = new XMLHttpRequest();
-					xhr.onreadystatechange=function(){
-						if (xhr.readyState == 4){
-							var items=JSON.parse(DOMPurify.sanitize(xhr.response));
-							for(var i=0;i<items.log[0].content.length;i++){
-								notif.items.push({title:i+1+". ",message:items.log[0].content[i]});
-							}
-							chrome.notifications.create("",notif,function(){})
+		ensureReady().then(function(){
+			chrome.windows.getAll({populate:true},function(windows){
+				for(var i=0;i<windows.length;i++){
+					for(var ii=0;ii<windows[i].tabs.length;ii++){
+						if(sub.isInjectable(windows[i].tabs[ii].url)){
+							execScript(windows[i].tabs[ii].id,{files:["js/event.js"],allFrames:true});
 						}
 					}
-					xhr.open('GET',"../change.log", true);
-					xhr.send();
 				}
-			})		
-		}
+			})
+			if(details.reason=="install"){
+				chrome.tabs.create({url:chrome.runtime.getURL("html/options.html")});
+			}
+			if(details.reason=="update"){
+				chrome.storage.sync.get(function(items){
+					if(devMode||(items.general&&items.general.settings.notif)){
+						var notif={
+					        type:"list",
+					        title:sub.getI18n("notif_title_update"),
+					        message:"",
+					        iconUrl: "icon.png",
+					        items: [],
+					        buttons:[
+								{title:sub.getI18n("notif_btn_open"),iconUrl:"image/open.svg"},
+								{title:/*chrome.i18n.getMessage*/sub.getI18n("review"),iconUrl:"image/star.svg"}
+							]
+						}
+						fetch(chrome.runtime.getURL("change.log"))
+							.then(function(resp){return resp.json();})
+							.then(function(items){
+								for(var i=0;i<items.log[0].content.length;i++){
+									notif.items.push({title:i+1+". ",message:items.log[0].content[i]});
+								}
+								chrome.notifications.create("",notif,function(){void chrome.runtime.lastError;});
+							})
+							.catch(function(err){console.log(err);});
+					}
+				})		
+			}
+		});
 	})
 }
 
@@ -4763,13 +5055,15 @@ if(!chrome.notifications){}
 else{
 	console.log("ssss")
 	chrome.notifications.onClicked.addListener(function(id){
-		localStorage.setItem("showlog","true");
-		chrome.tabs.create({url:"../html/options.html"});
+		ensureReady().then(function(){
+			setMeta("showlog","true");
+			chrome.tabs.create({url:chrome.runtime.getURL("html/options.html")});
+		});
 	})
 	chrome.notifications.onButtonClicked.addListener(function(id,index){
 		switch(index){
 			case 0:
-				chrome.tabs.create({url:"../html/options.html"});
+				chrome.tabs.create({url:chrome.runtime.getURL("html/options.html")});
 				break;
 			case 1:
 				chrome.tabs.create({url:"https://chrome.google.com/webstore/detail/"+chrome.runtime.id+"?hl="+navigator.language});
@@ -4779,69 +5073,94 @@ else{
 }
 
 chrome.contextMenus.onClicked.addListener(function(info,tab){
-	sub.CTMclick(info,tab);
+	ensureReady().then(function(){
+		sub.CTMclick(info,tab);
+	});
 })
 chrome.tabs.onUpdated.addListener(function(tabId,changeInfo,tab){
-	sub.setIcon("normal",tabId,changeInfo,tab);
-	if(changeInfo.status=="complete"){
-		if(tab&&tab.url&&(tab.url.indexOf("http://")==0||tab.url.indexOf("https://")==0||tab.url.indexOf("file://")==0)){
-			chrome.tabs.sendMessage(tabId,{type:"status"},function(response){
-				if(chrome.runtime.lastError){
-					sub.setIcon("warning",tabId,changeInfo,tab);
-					return;
-				}
-				if(!response){
-					sub.setIcon("warning",tabId,changeInfo,tab);
-				}
-			});
+	ensureReady().then(function(){
+		sub.setIcon("normal",tabId,changeInfo,tab);
+		if(changeInfo.status=="complete"){
+			if(tab&&tab.url&&(tab.url.indexOf("http://")==0||tab.url.indexOf("https://")==0||tab.url.indexOf("file://")==0)){
+				chrome.tabs.sendMessage(tabId,{type:"status"},function(response){
+					if(chrome.runtime.lastError){
+						sub.setIcon("warning",tabId,changeInfo,tab);
+						return;
+					}
+					if(!response){
+						sub.setIcon("warning",tabId,changeInfo,tab);
+					}
+				});
+			}
 		}
-	}
 
-	// get factor for action zoom
-	chrome.tabs.getZoom(tabId,function(zoomFactor){
-		if(!sub.temp.zoom[tabId]){
-			sub.temp.zoom[tabId]=zoomFactor;
-		}else{
-			sub.temp.zoom[tabId]=zoomFactor;
-		}
-	})
-
+		// get factor for action zoom
+		chrome.tabs.getZoom(tabId,function(zoomFactor){
+			if(chrome.runtime.lastError){
+				return;
+			}
+			if(!sub.temp.zoom[tabId]){
+				sub.temp.zoom[tabId]=zoomFactor;
+			}else{
+				sub.temp.zoom[tabId]=zoomFactor;
+			}
+		})
+	});
 })
 chrome.tabs.onRemoved.addListener(function(tabId){
-	if(sub.cons.autoreload&&sub.cons.autoreload[tabId]){
-		window.clearInterval(sub.cons.autoreload[tabId].timer);
-		window.clearInterval(sub.cons.autoreload[tabId].countDown);
-	}
+	ensureReady().then(function(){
+		sub.apps.autoreload.clear(null,null,null,tabId);
+	});
 	//(sub.cons.autoreload&&sub.cons.autoreload[tabId])?window.clearInterval(sub.cons.autoreload[tabId]):null;
 })
 chrome.runtime.onMessageExternal.addListener(function(message,sender,sendResponse){
-	sub.funOnMessage(message,sender,sendResponse);
+	if(message&&message.target==="offscreen"){return;}
+	if(!configReady){
+		ensureReady().then(function(){
+			sub.funOnMessage(message,sender,sendResponse);
+		});
+		return true;
+	}
+	return sub.funOnMessage(message,sender,sendResponse);
 })
 chrome.runtime.onMessage.addListener(function(message,sender,sendResponse) {
-	sub.funOnMessage(message,sender,sendResponse);
+	if(message&&message.target==="offscreen"){return;}
+	if(!configReady){
+		ensureReady().then(function(){
+			sub.funOnMessage(message,sender,sendResponse);
+		});
+		return true;
+	}
+	return sub.funOnMessage(message,sender,sendResponse);
 });
 chrome.runtime.onConnect.addListener(function(port) {
 	switch(port.name){
 		case"fn_copyimg":
 			port.onMessage.addListener(async function(msg){
-				var _img=await fetch(sub.message.selEle.img);
-					_img=await _img.blob();
-					_img=await URL.createObjectURL(_img);
-				console.log(_img);
-				port.postMessage(_img);
+				await ensureReady();
+				try{
+					var imgResp=await fetch(sub.message.selEle.img);
+					var imgBlob=await imgResp.blob();
+					var dataUrl=await blobToDataUrl(imgBlob);
+					console.log(dataUrl);
+					port.postMessage(dataUrl);
+				}catch(e){
+					console.log(e);
+				}
 			})
 			break;
 	}
 });
-loadConfig();
-//browsersettings
-if(chrome.browserSettings&&chrome.browserSettings.contextMenuShowEvent){
-	browser.browserSettings.contextMenuShowEvent.set({value:"mouseup"});
-	config.general.linux.cancelmenu=false;
-	sub.saveConf();
-}else if(browserType=="fx"&&(localStorage.getItem("flag_mouseup")==null)&&(sub.cons.os=="linux"||sub.cons.os=="mac")){
-	sub.checkPermission(["browserSettings"],null,null,sub.getI18n("perdes_browsersettings"));
-	localStorage.setItem("flag_mouseup","true");
-}
+ensureReady().then(function(){
+	//browsersettings
+	if(chrome.browserSettings&&chrome.browserSettings.contextMenuShowEvent){
+		browser.browserSettings.contextMenuShowEvent.set({value:"mouseup"});
+		config.general.linux.cancelmenu=false;
+		sub.saveConf();
+	}else if(browserType=="fx"&&(getMeta("flag_mouseup")==null)&&(sub.cons.os=="linux"||sub.cons.os=="mac")){
+		sub.checkPermission(["browserSettings"],null,null,sub.getI18n("perdes_browsersettings"));
+		setMeta("flag_mouseup","true");
+	}
+});
 
 console.log("end")
