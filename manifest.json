@@ -1,9 +1,9 @@
 {
 	"manifest_version": 3,
-	"minimum_chrome_version": "109",
+	"minimum_chrome_version": "119",
 	"name": "__MSG_ext_name__",
 	"short_name": "smartUpNext",
-	"version": "1.1.1",
+	"version": "1.1.3",
 	"description": "__MSG_ext_des__",
 	"default_locale": "en",
 	"author": "?",
@@ -25,7 +25,8 @@
 			],
 			"run_at": "document_start",
 			"all_frames": true,
-			"match_about_blank": true
+			"match_about_blank": true,
+			"match_origin_as_fallback": true
 		}
 	],
 	"action": {

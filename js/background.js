@@ -1027,7 +1027,8 @@ let loadConfig=function(noInit,type,callback){
 
 var sub={
 	temp:{
-		zoom:[]
+		zoom:[],
+		reinjecting:{}
 	},
 	cons:{
 		pretab:[],
@@ -3111,6 +3112,28 @@ if(chrome.notifications){
 	});
 }
 
+if(chrome.runtime.onStartup){
+	chrome.runtime.onStartup.addListener(function(){
+		ensureReady().then(function(){
+			chrome.windows.getAll({populate:true},function(windows){
+				if(chrome.runtime.lastError||!windows){return;}
+				for(var i=0;i<windows.length;i++){
+					for(var ii=0;ii<windows[i].tabs.length;ii++){
+						(function(tab){
+							if(!tab||!sub.isInjectable(tab.url)){return;}
+							chrome.tabs.sendMessage(tab.id,{type:"status"},function(response){
+								if(chrome.runtime.lastError||!response){
+									execScript(tab.id,{files:["js/event.js"],allFrames:true});
+								}
+							});
+						})(windows[i].tabs[ii]);
+					}
+				}
+			});
+		});
+	});
+}
+
 chrome.contextMenus.onClicked.addListener(function(info,tab){
 	ensureReady().then(function(){
 		sub.CTMclick(info,tab);
@@ -3122,7 +3145,21 @@ chrome.tabs.onUpdated.addListener(function(tabId,changeInfo,tab){
 		if(tab&&sub.isInjectable(tab.url)){
 			chrome.tabs.sendMessage(tabId,{type:"status"},function(response){
 				if(chrome.runtime.lastError||!response){
-					sub.setIcon("warning",tabId,changeInfo,tab);
+					if(sub.temp.reinjecting[tabId]){
+						sub.setIcon("warning",tabId,changeInfo,tab);
+						return;
+					}
+					sub.temp.reinjecting[tabId]=true;
+					execScript(tabId,{files:["js/event.js"],allFrames:true}).then(function(){
+						setTimeout(function(){
+							delete sub.temp.reinjecting[tabId];
+							chrome.tabs.sendMessage(tabId,{type:"status"},function(retryResp){
+								if(chrome.runtime.lastError||!retryResp){
+									sub.setIcon("warning",tabId,changeInfo,tab);
+								}
+							});
+						},300);
+					});
 				}
 			});
 		}
@@ -3135,6 +3172,7 @@ chrome.tabs.onUpdated.addListener(function(tabId,changeInfo,tab){
 });
 chrome.tabs.onRemoved.addListener(function(tabId){
 	delete sub.temp.zoom[tabId];
+	delete sub.temp.reinjecting[tabId];
 });
 chrome.runtime.onMessageExternal.addListener(function(message,sender,sendResponse){
 	if(message&&message.target==="offscreen"){return;}

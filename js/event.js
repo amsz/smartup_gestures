@@ -1,11 +1,106 @@
+if(typeof sue!=="undefined"&&sue&&typeof sue.teardown==="function"){
+	sue.teardown();
+}
 var editMode,editDirect,browserType="cr";
 var config={};
-let devMode,
+var devMode,
 	extDisable=false,
 	appType={},
-	extID=chrome.runtime.id;
+	extID=(typeof chrome!=="undefined"&&chrome.runtime&&chrome.runtime.id)?chrome.runtime.id:"";
 
 var sue={
+	isContextValid:function(){
+		return !!(typeof chrome!=="undefined"&&chrome.runtime&&chrome.runtime.id);
+	},
+	_initialized:false,
+	_initializing:false,
+	_retryTimer:null,
+	_onPageShow:null,
+	teardown:function(){
+		sue.clearUI();
+		extDisable=true;
+		sue._initialized=false;
+		sue._initializing=false;
+		if(sue._retryTimer){
+			window.clearTimeout(sue._retryTimer);
+			sue._retryTimer=null;
+		}
+		try{
+			document.removeEventListener("touchstart",sue.handleEvent,{passive:true});
+			document.removeEventListener("touchmove",sue.handleEvent,{passive:true});
+			document.removeEventListener("touchend",sue.handleEvent,{passive:true});
+			document.removeEventListener("mousedown",sue.handleEvent,false);
+			document.removeEventListener("mouseup",sue.handleEvent,false);
+			document.removeEventListener("contextmenu",sue.handleEvent,false);
+			document.removeEventListener("click",sue.handleEvent,false);
+			window.removeEventListener("dragstart",sue.handleEvent,true);
+			window.removeEventListener("dragover",sue.handleEvent,true);
+			window.removeEventListener("dragend",sue.handleEvent,true);
+			window.removeEventListener("keydown",sue.handleEvent,false);
+			window.removeEventListener("wheel",sue.handleEvent,{passive:true});
+			window.removeEventListener("dblclick",sue.handleEvent,false);
+			if(sue._onPageShow){
+				window.removeEventListener("pageshow",sue._onPageShow,false);
+			}
+		}catch(err){}
+	},
+	safeSendMessage:function(msg,cb,onError){
+		if(!sue.isContextValid()){sue.teardown();return;}
+		try{
+			chrome.runtime.sendMessage(extID,msg,function(response){
+				if(!sue.isContextValid()){sue.teardown();return;}
+				if(chrome.runtime.lastError){
+					if(typeof onError==="function"){onError(chrome.runtime.lastError);}
+					return;
+				}
+				if(typeof cb==="function"){cb(response);}
+			});
+		}catch(err){
+			sue.teardown();
+		}
+	},
+	bootstrapConfig:function(attempt){
+		if(!sue.isContextValid()||extDisable||sue._initialized||sue._initializing){return;}
+		var retryDelays=[100,300,600,1200];
+		var currentAttempt=typeof attempt==="number"?attempt:0;
+		sue._initializing=true;
+		var scheduleRetry=function(){
+			sue._initializing=false;
+			if(!sue.isContextValid()||extDisable||sue._initialized){return;}
+			if(currentAttempt<retryDelays.length){
+				if(sue._retryTimer){window.clearTimeout(sue._retryTimer);}
+				sue._retryTimer=window.setTimeout(function(){
+					sue._retryTimer=null;
+					sue.bootstrapConfig(currentAttempt+1);
+				},retryDelays[currentAttempt]);
+			}
+		};
+		sue.safeSendMessage({type:"evt_getconf"},function(response){
+			sue._initializing=false;
+			if(!response||!response.config){
+				scheduleRetry();
+				return;
+			}
+			config=response.config;
+			devMode=response.devMode;
+			sue.cons.os=response.os;
+			sue._initialized=true;
+			sue.init();
+		},scheduleRetry);
+	},
+	safeGetURL:function(path){
+		if(!sue.isContextValid()){sue.teardown();return "";}
+		try{
+			return chrome.runtime.getURL(path);
+		}catch(err){
+			sue.teardown();
+			return "";
+		}
+	},
+	safeGetSelection:function(){
+		var sel=window.getSelection&&window.getSelection();
+		return sel?sel.toString():"";
+	},
 	cons:{
 		fix_linux_value:false,
 		fix_linux_timer:null,
@@ -101,6 +196,7 @@ var sue={
 		}
 	},
 	handleEvent:function(e){
+		if(!sue.isContextValid()){sue.teardown();return;}
 		switch(e.type){
 			case"touchstart":
 				if(!config.general.fnswitch.fntouch){return;}
@@ -131,7 +227,7 @@ var sue={
 						wheelDelta:e.deltaY
 					}
 
-					chrome.runtime.sendMessage(extID,{type:"action_wges",sendValue:sendValue,selEle:sue.selEle})
+					sue.safeSendMessage({type:"action_wges",sendValue:sendValue,selEle:sue.selEle});
 					// e.preventDefault();
 				}
 				break;
@@ -187,7 +283,7 @@ var sue={
 					var sendValue={
 						buttons:e.buttons
 					}
-					chrome.runtime.sendMessage(extID,{type:"action_rges",sendValue:sendValue,selEle:sue.selEle},function(response){})
+					sue.safeSendMessage({type:"action_rges",sendValue:sendValue,selEle:sue.selEle});
 				}
 				break;
 			case"contextmenu":
@@ -248,7 +344,7 @@ var sue={
 				}
 				// fix context menu selected elements
 				sue.selEle={};
-				sue.selEle.txt=window.getSelection().toString();
+				sue.selEle.txt=sue.safeGetSelection();
 				sue.selEle.lnk=document.activeElement.href;
 				sue.selEle.img=document.activeElement.src;
 				sue.selEle.str=document.activeElement.text;
@@ -305,10 +401,12 @@ var sue={
 						console.log("ss")
 						break;
 					}
-					if(config.dca.settings.confirm&&!window.confirm(chrome.i18n.getMessage("dca_confirmmessage"))){
-						break;
+					if(config.dca.settings.confirm){
+						var confirmMsg="";
+						try{confirmMsg=sue.isContextValid()?chrome.i18n.getMessage("dca_confirmmessage"):"";}catch(err){}
+						if(confirmMsg&&!window.confirm(confirmMsg)){break;}
 					}
-					if(config.dca.settings.selnothing&&window.getSelection().toString().trim()!=""){
+					if(config.dca.settings.selnothing&&sue.safeGetSelection().trim()!=""){
 						break;
 					}
 					//cancel dca when on some elements: select, radio, button,
@@ -322,7 +420,7 @@ var sue={
 						){
 						break;
 					}
-					chrome.runtime.sendMessage(extID,{type:"action_dca",sendValue:{},selEle:sue.selEle});
+					sue.safeSendMessage({type:"action_dca",sendValue:{},selEle:sue.selEle});
 				}	
 				break;
 		}
@@ -366,8 +464,8 @@ var sue={
 					&&key.alt==config.ksa.actions[i].alt
 					&&key.shift==config.ksa.actions[i].shift
 					&&key.codes.toString()==config.ksa.actions[i].codes.toString()){
-						var selEle={txt:window.getSelection().toString()}
-						chrome.runtime.sendMessage(extID,{type:"action_ksa",selEle:selEle,id:i},function(response){})
+						var selEle={txt:sue.safeGetSelection()};
+						sue.safeSendMessage({type:"action_ksa",selEle:selEle,id:i});
 						break;
 				}
 			}
@@ -419,7 +517,7 @@ var sue={
 		sue.drawing=true;
 
 		sue.selEle={};
-		sue.selEle.txt=window.getSelection().toString();
+		sue.selEle.txt=sue.safeGetSelection();
 		sue.selEle.lnk=e.href||e.target.href;
 		sue.selEle.img=sue.selEle.img?sue.selEle.img:e.target.src;
 		sue.selEle.str=e.target.innerText;
@@ -528,7 +626,7 @@ var sue={
 			},config.general.settings.timeoutvalue)
 		}
 
-		var selTxt=window.getSelection().toString();
+		var selTxt=sue.safeGetSelection();
 		sue.selEle={};
 		if(type=="drg"||type=="sdrg"){
 			if(rawTarget&&rawTarget.nodeType===3&&selTxt){
@@ -750,7 +848,7 @@ var sue={
 		var ui_dir=uidom.querySelector("div[data-suui=dir]");
 		if(ui_dir){
 			var _img=document.createElement("img");
-				_img.src=chrome.runtime.getURL("image/direct.png");
+				_img.src=sue.safeGetURL("image/direct.png");
 				_img.style.cssText+="float:left;"
 					+"height:"+config[sue.drawType[0]].ui.direct.width+"px;"
 					+"transform:rotate(+"+sue.directimg(sue._dirArray[sue._dirArray.length-1])+");";
@@ -793,7 +891,7 @@ var sue={
 			if(config[sue.drawType[0]].ui.tip.withdir){
 				var _dir="";
 				for(var i=0;i<sue._dirArray.length;i++){
-					var _dir=sue.domCreate("img",{setName:["src"],setValue:[chrome.runtime.getURL("image/direct.png")]},null,"vertical-align: text-top;transform:rotate(+"+sue.directimg(sue._dirArray[i])+");height: "+config[sue.drawType[0]].ui.tip.width+"px;");
+					var _dir=sue.domCreate("img",{setName:["src"],setValue:[sue.safeGetURL("image/direct.png")]},null,"vertical-align: text-top;transform:rotate(+"+sue.directimg(sue._dirArray[i])+");height: "+config[sue.drawType[0]].ui.tip.width+"px;");
 					_dom.appendChild(_dir);
 				}
 			}
@@ -850,7 +948,7 @@ var sue={
 			for(var i=0;i<confOBJ.allaction.length;i++){
 				var _allAction=sue.domCreate("div");
 				for(var ii=0;ii<confOBJ.allaction[i].direct.length;ii++){
-					var _img=sue.domCreate("img",{setName:["src"],setValue:[chrome.runtime.getURL("image/direct.png")]},null,"vertical-align: text-top;height:"+config[sue.drawType[0]].ui.allaction.width+"px;transform:rotate("+sue.directimg(confOBJ.allaction[i].direct[ii])+");");
+					var _img=sue.domCreate("img",{setName:["src"],setValue:[sue.safeGetURL("image/direct.png")]},null,"vertical-align: text-top;height:"+config[sue.drawType[0]].ui.allaction.width+"px;transform:rotate("+sue.directimg(confOBJ.allaction[i].direct[ii])+");");
 					_allAction.appendChild(_img);
 				}
 				_allAction.appendChild(sue.domCreate("span",null,null,null,null,"  "+confOBJ.allaction[i].tip));
@@ -867,7 +965,7 @@ var sue={
 	},
 	domDir2:function(img){
 		var domimg=document.createElement("img");
-			domimg.src=chrome.runtime.getURL("image/direct.png");
+			domimg.src=sue.safeGetURL("image/direct.png");
 			domimg.style.cssText+="float:left;"
 				+"height:"+config[sue.drawType[0]].ui.direct.width+"px;"
 				+"vertical-align: text-top;"
@@ -878,7 +976,7 @@ var sue={
 		if(config[sue.drawType[0]].ui.tip.withdir){
 			var domdir="";
 			for(var i=0;i<sue._dirArray.length;i++){
-				domdir+="<img src='"+chrome.runtime.getURL("image/direct.png")+"' style='/*float:left;display:block;margin-top:5px;*/"
+				domdir+="<img src='"+sue.safeGetURL("image/direct.png")+"' style='/*float:left;display:block;margin-top:5px;*/"
 					+"vertical-align: text-top;"
 					+"transform:rotate(+"+sue.directimg(sue._dirArray[i])+");"
 					+"height: "+config[sue.drawType[0]].ui.tip.width+"px;"
@@ -971,8 +1069,7 @@ var sue={
 	},
 	sendDir:function(dir,dirType,e){
 		var returnValue;
-		chrome.runtime.sendMessage(extID,{type:dirType,direct:dir,drawType:sue.drawType,selEle:sue.selEle},function(response){
-			if(chrome.runtime.lastError){return false;}
+		sue.safeSendMessage({type:dirType,direct:dir,drawType:sue.drawType,selEle:sue.selEle},function(response){
   			returnValue=response;
   			sue.getedConf=returnValue;
   			if(!response){return false;}
@@ -989,44 +1086,53 @@ var sue={
 		});
 	}
 }
-chrome.runtime.onMessage.addListener(function(message,sender,sendResponse) {
-	console.log(message)
-	if(message.type=="set_confirm"){
-		// sendResponse({type:message.type,message:true});
-		if(confirm(chrome.i18n.getMessage("tip_closemulticonfirm"))){
-			sendResponse({type:message.type,message:true});
+if(sue.isContextValid()){
+	chrome.runtime.onMessage.addListener(function(message,sender,sendResponse) {
+		if(!sue.isContextValid()){sue.teardown();return;}
+		console.log(message)
+		if(message.type=="set_confirm"){
+			var confirmMsg="";
+			try{confirmMsg=chrome.i18n.getMessage("tip_closemulticonfirm");}catch(err){}
+			if(confirmMsg&&confirm(confirmMsg)){
+				sendResponse({type:message.type,message:true});
+			}
 		}
-	}
-	if(message.type=="status"){
-		sendResponse({type:message.type,message:true})
-	}
-	if(message.type=="icon"||message.type=="pop"){//icon action
-		sue.selEle={};
-		sue.selEle.txt=window.getSelection().toString();
-		console.log(sue.selEle)
-		sendResponse({type:"action_"+message.type,selEle:sue.selEle});
-	}
-	if(message.type=="extdisable"){
-		extDisable=true;
-	}
-	if(message.type=="setapptype"){
-		sue.appType[message.apptype]=true;
-	}
-	switch(message.type){
-		case"fix_switchtab"://fix contextmenu from switchtab by rges or wges
-			sue.cons.switchtab={};
-			sue.cons.switchtab.contextmenu=true;
-			sendResponse({type:message.type,message:true});
-			break;
-		case"actionPaste":
-			sue.startEle.value+=message.value.paste;
-			break;
-	}
-});
-chrome.runtime.sendMessage(extID,{type:"evt_getconf"},function(response){
-	if(chrome.runtime.lastError||!response){return;}
-	config=response.config;
-	devMode=response.devMode;
-	sue.cons.os=response.os;
-	sue.init();
-});
+		if(message.type=="status"){
+			if(!sue._initialized){
+				sue.bootstrapConfig(0);
+			}
+			sendResponse({type:message.type,message:sue._initialized});
+		}
+		if(message.type=="icon"||message.type=="pop"){//icon action
+			sue.selEle={};
+			sue.selEle.txt=sue.safeGetSelection();
+			console.log(sue.selEle)
+			sendResponse({type:"action_"+message.type,selEle:sue.selEle});
+		}
+		if(message.type=="extdisable"){
+			extDisable=true;
+		}
+		if(message.type=="setapptype"){
+			appType[message.apptype]=true;
+		}
+		switch(message.type){
+			case"fix_switchtab"://fix contextmenu from switchtab by rges or wges
+				sue.cons.switchtab={};
+				sue.cons.switchtab.contextmenu=true;
+				sendResponse({type:message.type,message:true});
+				break;
+			case"actionPaste":
+				if(sue.startEle&&typeof sue.startEle.value==="string"){
+					sue.startEle.value+=message.value.paste;
+				}
+				break;
+		}
+	});
+	sue._onPageShow=function(e){
+		if(e&&e.persisted&&sue.isContextValid()&&!extDisable&&!sue._initialized){
+			sue.bootstrapConfig(0);
+		}
+	};
+	window.addEventListener("pageshow",sue._onPageShow,false);
+	sue.bootstrapConfig(0);
+}
