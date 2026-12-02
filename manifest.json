@@ -3,7 +3,7 @@
 	"minimum_chrome_version": "119",
 	"name": "__MSG_ext_name__",
 	"short_name": "smartUpNext",
-	"version": "1.1.3",
+	"version": "1.2.0",
 	"description": "__MSG_ext_des__",
 	"default_locale": "en",
 	"author": "?",

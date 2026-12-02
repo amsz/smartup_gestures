@@ -809,37 +809,77 @@ var sue={
 	},
 	ui_line:function(e){
 		if(!sue.svgdiv){
-			var svgdiv=this.svgdiv= document.createElement("div");
+			var w=sue.window.innerWidth;
+			var h=sue.window.innerHeight;
+			var dpr=sue.window.devicePixelRatio||1;
+			var svgdiv=this.svgdiv=document.createElement("div");
 				svgdiv.dataset.suui="line";
-				svgdiv.style.cssText+="position:fixed;left:0;top:0;display:block;background:transparent;border:none;"+
-					"width:"+sue.window.innerWidth+"px;"+
-					"height:"+sue.window.innerHeight+"px;"+
-					"z-index:"+parseInt((new Date().getTime())/1000);
-			var SVG = 'http://www.w3.org/2000/svg';
-			var svgtag= sue.svgtag= document.createElementNS(SVG, "svg");
-				svgtag.style.cssText+="width:"+sue.window.innerWidth+"px;"+"height:"+sue.window.innerHeight+"px;";
-			var polyline = document.createElementNS(SVG, 'polyline');
-				polyline.style.stroke=config[sue.drawType[0]].ui.line.color;
-				polyline.style.strokeOpacity=config[sue.drawType[0]].ui.line.opacity/100;
-				polyline.style.strokeWidth=config[sue.drawType[0]].ui.line.width;
-				polyline.style.fill="none";
-				this.polyline = polyline;
-				
-			svgtag.appendChild(polyline);
-			svgdiv.appendChild(svgtag);
+				svgdiv.style.cssText+="position:fixed !important;left:0 !important;top:0 !important;display:block !important;"+
+					"background:transparent !important;border:none !important;margin:0 !important;padding:0 !important;"+
+					"pointer-events:none !important;transform:none !important;filter:none !important;"+
+					"width:"+w+"px !important;"+
+					"height:"+h+"px !important;"+
+					"z-index:"+parseInt((new Date().getTime())/1000)+" !important;";
+			var canvas=sue._lineCanvas=document.createElement("canvas");
+				canvas.width=Math.max(1,Math.round(w*dpr));
+				canvas.height=Math.max(1,Math.round(h*dpr));
+				canvas.style.cssText="display:block !important;pointer-events:none !important;transform:none !important;"+
+					"filter:none !important;margin:0 !important;padding:0 !important;border:none !important;"+
+					"background:transparent !important;width:"+w+"px !important;height:"+h+"px !important;";
+			var ctx=sue._lineCtx=canvas.getContext("2d");
+			if(ctx){
+				ctx.setTransform(dpr,0,0,dpr,0,0);
+			}
+			sue._lineW=w;
+			sue._lineH=h;
+			sue._linePoints=[];
+			try{
+				if(svgdiv.attachShadow){
+					svgdiv.attachShadow({mode:"open"}).appendChild(canvas);
+				}else{
+					svgdiv.appendChild(canvas);
+				}
+			}catch(err){
+				svgdiv.appendChild(canvas);
+			}
 			sue.document.appendChild(svgdiv);
 		}
 		e=e.targetTouches?e.targetTouches[0]:e;
 		this.startX = e.clientX;
 		this.startY = e.clientY;
-		if(sue.svgtag){
-			var p =sue.svgtag.createSVGPoint();
-			p.x = this.startX;
-			p.y = this.startY;
-			this.polyline.points.appendItem(p);
-		}else{
-			return
+		if(!sue._lineCtx){return;}
+		var pts=sue._linePoints;
+		if(pts.length>0&&pts[pts.length-1].x===this.startX&&pts[pts.length-1].y===this.startY){
+			return;
 		}
+		pts.push({x:this.startX,y:this.startY});
+		var ctx=sue._lineCtx;
+		var lineConf=config[sue.drawType[0]].ui.line;
+		ctx.clearRect(0,0,sue._lineW,sue._lineH);
+		ctx.save();
+		ctx.strokeStyle=lineConf.color;
+		ctx.globalAlpha=lineConf.opacity/100;
+		ctx.lineWidth=Number(lineConf.width)||1;
+		ctx.lineCap="round";
+		ctx.lineJoin="round";
+		ctx.beginPath();
+		if(pts.length===1){
+			ctx.moveTo(pts[0].x,pts[0].y);
+			ctx.lineTo(pts[0].x+0.01,pts[0].y+0.01);
+		}else if(pts.length===2){
+			ctx.moveTo(pts[0].x,pts[0].y);
+			ctx.lineTo(pts[1].x,pts[1].y);
+		}else{
+			ctx.moveTo(pts[0].x,pts[0].y);
+			for(var i=1;i<pts.length-1;i++){
+				var xc=(pts[i].x+pts[i+1].x)/2;
+				var yc=(pts[i].y+pts[i+1].y)/2;
+				ctx.quadraticCurveTo(pts[i].x,pts[i].y,xc,yc);
+			}
+			ctx.lineTo(pts[pts.length-1].x,pts[pts.length-1].y);
+		}
+		ctx.stroke();
+		ctx.restore();
 	},
 	ui_direct:function(e){
 		if(!config[sue.drawType[0]].ui.direct.enable){return;}
@@ -1029,6 +1069,9 @@ var sue={
 		if(sue.svgdiv){
 			sue.svgdiv.remove();
 			sue.svgdiv=null;
+			sue._lineCanvas=null;
+			sue._lineCtx=null;
+			sue._linePoints=null;
 			sue.svgtag=null;
 			sue.polyline=null;
 		}
