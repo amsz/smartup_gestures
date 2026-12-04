@@ -31,7 +31,7 @@ var sue={
 			document.removeEventListener("touchend",sue.handleEvent,{passive:true});
 			document.removeEventListener("mousedown",sue.handleEvent,false);
 			document.removeEventListener("mouseup",sue.handleEvent,false);
-			document.removeEventListener("contextmenu",sue.handleEvent,false);
+			window.removeEventListener("contextmenu",sue.handleEvent,true);
 			document.removeEventListener("click",sue.handleEvent,false);
 			window.removeEventListener("dragstart",sue.handleEvent,true);
 			window.removeEventListener("dragover",sue.handleEvent,true);
@@ -162,7 +162,7 @@ var sue={
 		if(config.general.fnswitch.fnmges||config.general.fnswitch.fnrges||config.general.fnswitch.fnwges){
 			document.addEventListener("mousedown",this.handleEvent,false);
 			document.addEventListener("mouseup",this.handleEvent,false);
-			document.addEventListener("contextmenu",this.handleEvent,false);
+			window.addEventListener("contextmenu",this.handleEvent,true);
 		}
 		if(config.general.fnswitch.fndrg||config.general.fnswitch.fnsdrg){
 			window.addEventListener("dragstart",this.handleEvent,true);
@@ -287,29 +287,37 @@ var sue={
 				}
 				break;
 			case"contextmenu":
+				var didGesture=false;
 				if(config.general.linux.cancelmenu
 					&&sue.cons.os!="win"){
 						//fix mges
 						if(config.general.fnswitch.fnmges&&!sue.cons.fix_linux_value&&config.mges.settings.model==2){
+							didGesture=true;
 							e.preventDefault();
 						}
 
 						//fix rges
 						if(config.general.fnswitch.fnrges&&!sue.cons.fix_linux_value&&config.rges.actions[1].name!="none"){
+							didGesture=true;
 							e.preventDefault();
 						}
 
 						//fix wges
 						if(config.general.fnswitch.fnwges&&!sue.cons.fix_linux_value&&!(config.wges.actions[2].name=="none"&&config.wges.settings[3].name=="none")){
+							didGesture=true;
 							e.preventDefault();
 						}
 
+						if(didGesture){
+							e.stopPropagation();
+						}
 						sue.cons.fix_linux_value=true;
 						window.clearTimeout(sue.cons.fix_linux_timer);
 						sue.cons.fix_linux_timer=window.setTimeout(function(){sue.cons.fix_linux_value=false;},500)
 						break;
 				}else{//all for win
 					if(sue._dirArray&&sue.drawing){
+						didGesture=true;
 						sue.stopMges(e);
 					}
 					if(sue.drawing&&config.mges.settings.model==2){
@@ -322,11 +330,13 @@ var sue={
 
 					//fix wges
 					if(sue.inWges){
+						didGesture=true;
 						sue.inWges=false;
 						e.preventDefault();
 					}
 					//fix rges
 					if(sue.inRges){
+						didGesture=true;
 						sue.inRges=false;
 						e.preventDefault();
 					}
@@ -334,13 +344,18 @@ var sue={
 				}
 				//none popup menu by timeout
 				if(config.general.settings.timeout_nomenu&&sue.timeout_nomenu){
+					didGesture=true;
 					sue.timeout_nomenu=false;
 					e.preventDefault();
 				}
 				//fix switchtab by rges or wges
 				if(sue.cons.switchtab&&sue.cons.switchtab.contextmenu){
+					didGesture=true;
 					e.preventDefault();
 					sue.cons.switchtab.contextmenu=false;
+				}
+				if(didGesture){
+					e.stopPropagation();
 				}
 				// fix context menu selected elements
 				sue.selEle={};
